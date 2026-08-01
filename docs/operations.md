@@ -91,3 +91,11 @@ https://pigment-line-shop.onrender.com/admin/setup-rich-menu?token=管理密碼
 - 訂單推播給管理者
 - 商品後台管理
 - 出貨與對帳流程
+
+## 下一步建議
+
+1. 先設定 `LINE_ADMIN_USER_ID`，讓新訂單直接通知管理者。
+2. 做一次完整下單測試：LINE 選單、選商品、填資料、送出、後台查看。
+3. 增加訂單匯出 CSV，先讓訂單可以備份。
+4. 再決定正式付款方式。
+5. 正式接單前，將 SQLite 換成穩定資料庫。
