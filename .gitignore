@@ -6,3 +6,4 @@ server/*.sqlite3
 server/__pycache__/
 .pycache-check/
 .swift-module-cache/
+PRIVATE_CREDENTIALS.md
