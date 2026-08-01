@@ -76,6 +76,25 @@ def get_order(order_id):
     return order
 
 
+def list_orders(limit=200):
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM orders
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    orders = []
+    for row in rows:
+        order = dict(row)
+        order["items"] = json.loads(order.pop("items_json"))
+        orders.append(order)
+    return orders
+
+
 def update_order_status(order_id, status, transaction_id=None, updated_at=None):
     with connect() as conn:
         if transaction_id:
@@ -92,4 +111,3 @@ def update_order_status(order_id, status, transaction_id=None, updated_at=None):
                 "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
                 (status, updated_at, order_id),
             )
-

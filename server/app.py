@@ -43,6 +43,46 @@ def read_json(handler):
     return json.loads(raw.decode("utf-8"))
 
 
+def admin_token():
+    return config.ADMIN_TOKEN or config.RICH_MENU_SETUP_TOKEN
+
+
+def get_request_token(handler, parsed):
+    params = parse_qs(parsed.query)
+    return handler.headers.get("X-Admin-Token", "") or params.get("token", [""])[0]
+
+
+def verify_admin_request(handler, parsed):
+    expected = admin_token()
+    if config.APP_ENV == "production":
+        if not expected:
+            return False
+        return hmac.compare_digest(get_request_token(handler, parsed), expected)
+    if not expected:
+        return True
+    return hmac.compare_digest(get_request_token(handler, parsed), expected)
+
+
+def order_public_payload(order):
+    return {
+        "id": order["id"],
+        "lineUserId": order.get("line_user_id") or order.get("lineUserId", ""),
+        "lineDisplayName": order.get("line_display_name") or order.get("lineDisplayName", ""),
+        "recipient": order.get("recipient", ""),
+        "phone": order.get("phone", ""),
+        "address": order.get("address", ""),
+        "note": order.get("note", ""),
+        "items": order.get("items", []),
+        "totalQty": order.get("total_qty") or order.get("totalQty", 0),
+        "totalPrice": order.get("total_price") or order.get("totalPrice", 0),
+        "status": order.get("status", ""),
+        "paymentMethod": order.get("payment_method") or order.get("paymentMethod", ""),
+        "linepayTransactionId": order.get("linepay_transaction_id") or order.get("linepayTransactionId", ""),
+        "createdAt": order.get("created_at") or order.get("createdAt", ""),
+        "updatedAt": order.get("updated_at") or order.get("updatedAt", ""),
+    }
+
+
 def build_order(payload):
     products = {product["id"]: product for product in load_products()}
     items = []
@@ -109,6 +149,9 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/orders":
             json_response(self, 405, {"error": "請使用 POST 建立訂單"})
             return
+        if parsed.path == "/api/admin/orders":
+            self.handle_admin_orders(parsed)
+            return
         if parsed.path == "/linepay/confirm":
             self.handle_linepay_confirm(parsed)
             return
@@ -117,6 +160,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/admin/setup-rich-menu":
             self.handle_setup_rich_menu(parsed)
+            return
+        if parsed.path in ("/admin", "/admin/"):
+            self.serve_static("/admin.html")
             return
         self.serve_static(parsed.path)
 
@@ -127,6 +173,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/line/webhook":
             self.handle_line_webhook()
+            return
+        if parsed.path.startswith("/api/admin/orders/") and parsed.path.endswith("/status"):
+            self.handle_admin_order_status(parsed)
             return
         json_response(self, 404, {"error": "找不到這個 API"})
 
@@ -214,6 +263,36 @@ class Handler(BaseHTTPRequestHandler):
         try:
             result = line_bot.setup_rich_menu()
             json_response(self, 200, {"ok": True, **result})
+        except Exception as error:
+            json_response(self, 400, {"error": str(error)})
+
+    def handle_admin_orders(self, parsed):
+        if not verify_admin_request(self, parsed):
+            json_response(self, 403, {"error": "管理密碼不正確"})
+            return
+        try:
+            orders = [order_public_payload(order) for order in db.list_orders()]
+            json_response(self, 200, {"orders": orders})
+        except Exception as error:
+            json_response(self, 400, {"error": str(error)})
+
+    def handle_admin_order_status(self, parsed):
+        if not verify_admin_request(self, parsed):
+            json_response(self, 403, {"error": "管理密碼不正確"})
+            return
+        order_id = parsed.path.removeprefix("/api/admin/orders/").removesuffix("/status")
+        allowed_statuses = {"pending_payment", "paid", "preparing", "shipped", "canceled"}
+        try:
+            payload = read_json(self)
+            status = payload.get("status", "")
+            if status not in allowed_statuses:
+                raise ValueError("訂單狀態不正確")
+            if not db.get_order(order_id):
+                json_response(self, 404, {"error": "找不到訂單"})
+                return
+            db.update_order_status(order_id, status, updated_at=now_iso())
+            order = db.get_order(order_id)
+            json_response(self, 200, {"order": order_public_payload(order)})
         except Exception as error:
             json_response(self, 400, {"error": str(error)})
 

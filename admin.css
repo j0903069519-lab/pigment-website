@@ -1,0 +1,156 @@
+.admin-body {
+  background: #f7f5ee;
+}
+
+.admin-shell {
+  width: min(100%, 1180px);
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.admin-header,
+.admin-panel__top,
+.order-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.admin-actions,
+.admin-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-panel {
+  margin-top: 18px;
+  padding: 18px;
+  background: rgba(255, 253, 248, 0.94);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.admin-panel--hidden {
+  display: none;
+}
+
+.admin-muted {
+  color: var(--muted);
+}
+
+.admin-login {
+  display: grid;
+  grid-template-columns: minmax(220px, 360px) auto;
+  align-items: end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.admin-login input,
+.order-status {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.admin-counts span {
+  padding: 7px 10px;
+  color: var(--muted);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.orders-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.order-card {
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.order-id {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 18px;
+}
+
+.order-status {
+  max-width: 150px;
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.order-card__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.order-card__grid div {
+  min-width: 0;
+  padding: 10px;
+  background: var(--paper);
+  border-radius: 8px;
+}
+
+.order-card__grid span {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.order-card__grid strong {
+  overflow-wrap: anywhere;
+}
+
+.order-address,
+.order-note,
+.order-items {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  line-height: 1.7;
+}
+
+.order-items {
+  display: grid;
+  gap: 6px;
+}
+
+@media (max-width: 760px) {
+  .admin-shell {
+    padding: 14px;
+  }
+
+  .admin-header,
+  .admin-panel__top,
+  .order-card__head,
+  .admin-login {
+    display: grid;
+  }
+
+  .order-card__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .order-status {
+    max-width: none;
+  }
+}
