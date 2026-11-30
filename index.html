@@ -3,6 +3,11 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+      if (location.hostname === "j0903069519-lab.github.io" && location.pathname.startsWith("/pigment-website/")) {
+        location.replace("https://pigment-line-shop.onrender.com/");
+      }
+    </script>
     <title>稻花香顏料訂購</title>
     <link rel="stylesheet" href="styles.css">
   </head>
@@ -32,7 +37,7 @@
           <div id="cartItems" class="cart-items empty">選好顏料後會顯示在這裡</div>
         </div>
 
-        <form id="orderForm" class="order-form">
+        <form method="post" action="/api/orders" id="orderForm" class="order-form">
           <label>
             <span>收件人</span>
             <input name="recipient" autocomplete="name" required>
@@ -49,7 +54,7 @@
             <span>備註</span>
             <textarea name="note" rows="2" placeholder="可填希望出貨時間、替代色等"></textarea>
           </label>
-          <button id="submitOrder" class="primary-button" type="submit">送出訂單並付款</button>
+          <button id="submitOrder" class="primary-button" type="submit">送出訂單</button>
         </form>
       </aside>
 
@@ -87,7 +92,7 @@
         <div class="panel-heading compact">
           <div>
             <h2>訂單內容</h2>
-            <p id="dialogStatus">訂單建立後會在 LINE 內完成付款與客服</p>
+            <p id="dialogStatus">請保留訂單編號以便查詢</p>
           </div>
           <button class="icon-button" value="close" aria-label="關閉" type="submit">×</button>
         </div>

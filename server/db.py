@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from . import config
@@ -28,15 +29,54 @@ CREATE TABLE IF NOT EXISTS orders (
 
 def connect():
     db_path = Path(config.DATABASE_PATH)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    if config.APP_ENV == "production":
+        project = Path(__file__).resolve().parents[1]
+        if not db_path.is_absolute() or db_path.resolve().is_relative_to(project):
+            raise RuntimeError("正式訂單需要使用專案目錄外的絕對 DATABASE_PATH")
+        if not db_path.is_file():
+            raise RuntimeError("找不到既有正式訂單庫，請確認資料磁碟與還原位置")
+    else:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    if config.APP_ENV == "production":
+        conn = sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True)
+    else:
+        conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    conn.execute(SCHEMA)
+    if config.APP_ENV == "production":
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orders'").fetchone():
+            conn.close()
+            raise RuntimeError("指定檔案不是既有訂單庫，請確認備份與資料位置")
+    else:
+        conn.execute(SCHEMA)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS checkouts (
+            request_id TEXT PRIMARY KEY,
+            payload_hash TEXT NOT NULL,
+            order_id TEXT NOT NULL UNIQUE,
+            payment_url TEXT NOT NULL DEFAULT ''
+        )
+    """)
     return conn
 
 
-def save_order(order):
-    with connect() as conn:
+class CheckoutConflict(ValueError):
+    pass
+
+
+def save_order(order, request_id, payload_hash):
+    with closing(connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        previous = conn.execute(
+            "SELECT * FROM checkouts WHERE request_id = ?", (request_id,)
+        ).fetchone()
+        if previous:
+            if previous["payload_hash"] != payload_hash:
+                raise CheckoutConflict("這次送單的內容已變更，請核對原單。")
+            return previous["order_id"], False, previous["payment_url"]
+        conn.execute(
+            "INSERT INTO checkouts (request_id, payload_hash, order_id) VALUES (?, ?, ?)",
+            (request_id, payload_hash, order["id"]),
+        )
         conn.execute(
             """
             INSERT INTO orders (
@@ -65,9 +105,27 @@ def save_order(order):
             ),
         )
 
+        return order["id"], True, ""
+
+
+def record_payment_request(order_id, transaction_id, url):
+    with closing(connect()) as conn, conn:
+        conn.execute("UPDATE orders SET linepay_transaction_id = ? WHERE id = ?", (transaction_id, order_id))
+        conn.execute("UPDATE checkouts SET payment_url = ? WHERE order_id = ?", (url, order_id))
+
+
+def mark_payment_confirmed(order_id, transaction_id, updated_at):
+    with closing(connect()) as conn, conn:
+        changed = conn.execute(
+            """UPDATE orders SET status = 'paid', updated_at = ?
+               WHERE id = ? AND linepay_transaction_id = ? AND status = 'pending_payment'""",
+            (updated_at, order_id, transaction_id),
+        )
+        return changed.rowcount == 1
+
 
 def get_order(order_id):
-    with connect() as conn:
+    with closing(connect()) as conn, conn:
         row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     if not row:
         return None
@@ -77,7 +135,7 @@ def get_order(order_id):
 
 
 def list_orders(limit=200):
-    with connect() as conn:
+    with closing(connect()) as conn, conn:
         rows = conn.execute(
             """
             SELECT *
@@ -95,19 +153,9 @@ def list_orders(limit=200):
     return orders
 
 
-def update_order_status(order_id, status, transaction_id=None, updated_at=None):
-    with connect() as conn:
-        if transaction_id:
-            conn.execute(
-                """
-                UPDATE orders
-                SET status = ?, linepay_transaction_id = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (status, transaction_id, updated_at, order_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
-                (status, updated_at, order_id),
-            )
+def update_order_status(order_id, status, updated_at=None):
+    with closing(connect()) as conn, conn:
+        conn.execute(
+            "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
+            (status, updated_at, order_id),
+        )

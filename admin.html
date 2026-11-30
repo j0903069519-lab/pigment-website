@@ -23,7 +23,8 @@
     <section id="loginPanel" class="admin-panel">
       <h2>管理登入</h2>
       <p class="admin-muted">請輸入 Render 裡設定的管理密碼。</p>
-      <form id="loginForm" class="admin-login">
+      <p id="loginError" role="alert"></p>
+      <form method="post" id="loginForm" class="admin-login">
         <label>
           <span>管理密碼</span>
           <input id="adminToken" type="password" autocomplete="current-password" required>

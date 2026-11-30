@@ -27,22 +27,16 @@
 
 ## 本機測試
 
-正式公開網址：
+現行 Render 商店（自有網域待綁定）：
 
 ```text
-https://j0903069519-lab.github.io/pigment-website/
+https://pigment-line-shop.onrender.com/
 ```
 
-在此資料夾中啟動：
+開發時使用隔離的假訂單庫。啟動時可指定 HOST、PORT 與 DATABASE_PATH：
 
 ```sh
-python3 -m http.server 5173 --bind 0.0.0.0
-```
-
-LINE 內商店後端啟動：
-
-```sh
-python3 -m server.app
+HOST=127.0.0.1 DATABASE_PATH=/tmp/pigment-fixture.sqlite3 python3 -m server.app
 ```
 
 後端本機網址：
@@ -64,17 +58,7 @@ http://127.0.0.1:8787/
 
 正式上線時需將網站部署到可公開存取的後端網址，再把該網址填入 LINE Developers 與 LINE Pay 設定。
 
-同一個 Wi-Fi 內可用：
-
-```text
-http://192.168.0.27:5173/
-```
-
-不在同一個 Wi-Fi 時，需透過 Tailscale：
-
-```text
-http://100.105.236.21:5173/
-```
+正式資料保存、憑證及部署順序見 [營運紀錄](docs/operations.md)。
 
 ## 補照片方式
 

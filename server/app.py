@@ -2,7 +2,11 @@ import hashlib
 import hmac
 import json
 import mimetypes
+import os
+import logging
+import re
 import secrets
+import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,6 +17,13 @@ from . import config, db, line_bot, line_pay
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCTS_PATH = ROOT / "data" / "pigments.json"
+
+
+PUBLIC_FILES = {
+    "index.html", "app.js", "styles.css", "admin.html", "admin.js", "admin.css",
+    "data/pigments.json", "assets/line-rich-menu.png",
+}
+PHOTO_PATH = re.compile(r"assets/product-photos/P[0-9]+-[A-Za-z0-9_-]+\.jpg")
 
 
 def now_iso():
@@ -28,7 +39,7 @@ def json_response(handler, status, payload):
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Access-Control-Allow-Origin", "*")
+    handler.send_header("Cache-Control", "no-store")
     handler.send_header("Access-Control-Allow-Headers", "Content-Type, X-Line-Signature")
     handler.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
     handler.end_headers()
@@ -39,28 +50,15 @@ def read_json(handler):
     length = int(handler.headers.get("Content-Length", "0"))
     if length <= 0:
         return {}
+    if length > 65536:
+        raise ValueError("表單資料過長")
     raw = handler.rfile.read(length)
     return json.loads(raw.decode("utf-8"))
 
 
-def admin_token():
-    return config.ADMIN_TOKEN or config.RICH_MENU_SETUP_TOKEN
-
-
-def get_request_token(handler, parsed):
-    params = parse_qs(parsed.query)
-    return handler.headers.get("X-Admin-Token", "") or params.get("token", [""])[0]
-
-
-def verify_admin_request(handler, parsed):
-    expected = admin_token()
-    if config.APP_ENV == "production":
-        if not expected:
-            return False
-        return hmac.compare_digest(get_request_token(handler, parsed), expected)
-    if not expected:
-        return True
-    return hmac.compare_digest(get_request_token(handler, parsed), expected)
+def check_token(handler, name, expected):
+    supplied = handler.headers.get(name, "")
+    return bool(expected) and hmac.compare_digest(supplied.encode(), expected.encode())
 
 
 def order_public_payload(order):
@@ -84,20 +82,31 @@ def order_public_payload(order):
 
 
 def build_order(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("表單格式不正確")
+    for field in ("recipient", "phone", "address"):
+        if not isinstance(payload.get(field), str) or not payload[field].strip():
+            raise ValueError("請填寫收件人、電話及地址")
     products = {product["id"]: product for product in load_products()}
     items = []
-    for raw_item in payload.get("items", []):
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list):
+        raise ValueError("商品清單格式不正確")
+    for raw_item in raw_items:
+        if not isinstance(raw_item, dict):
+            raise ValueError("商品資料不正確")
         product = products.get(raw_item.get("id"))
-        qty = int(raw_item.get("qty", 0))
-        if product and qty > 0:
-            items.append({"product": product, "qty": qty})
+        qty = raw_item.get("qty")
+        if not product or type(qty) is not int or qty < 1 or qty > 2147483647:
+            raise ValueError("請核對商品與包數")
+        items.append({"product": product, "qty": qty})
     if not items:
         raise ValueError("請先選擇至少一款顏料")
 
     total_qty = sum(item["qty"] for item in items)
     total_price = sum(item["product"]["price"] * item["qty"] for item in items)
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    order_id = f"IH{timestamp}-{secrets.token_hex(2).upper()}"
+    order_id = f"IH{timestamp}-{secrets.token_hex(6).upper()}"
     created_at = now_iso()
     return {
         "id": order_id,
@@ -111,7 +120,7 @@ def build_order(payload):
         "totalQty": total_qty,
         "totalPrice": total_price,
         "status": "pending_payment",
-        "paymentMethod": "line_pay",
+        "paymentMethod": "line_pay" if line_pay.is_enabled() else "unconfirmed",
         "createdAt": created_at,
         "updatedAt": created_at,
     }
@@ -119,7 +128,7 @@ def build_order(payload):
 
 def verify_line_signature(headers, body):
     if not config.LINE_CHANNEL_SECRET:
-        return config.APP_ENV == "development"
+        return False
     signature = headers.get("X-Line-Signature", "")
     digest = hmac.new(
         config.LINE_CHANNEL_SECRET.encode("utf-8"),
@@ -130,7 +139,18 @@ def verify_line_signature(headers, body):
     return hmac.compare_digest(signature, expected)
 
 
+def notify_order(order, prefix=""):
+    try:
+        line_bot.notify_admin(prefix + line_bot.order_summary(order))
+    except Exception:
+        logging.warning("管理通知未送達，請依後台查單。單號 %s", order["id"])
+
+
 class Handler(BaseHTTPRequestHandler):
+    def log_request(self, code="-", size="-"):
+        # URL queries can contain provider or legacy management credentials.
+        self.log_message("%s %s", self.command, code)
+
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -159,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
             self.serve_message_page("付款已取消", "你的訂單尚未付款，可以回到 LINE 重新操作。")
             return
         if parsed.path == "/admin/setup-rich-menu":
-            self.handle_setup_rich_menu(parsed)
+            json_response(self, 405, {"error": "請使用管理端 POST"})
             return
         if parsed.path in ("/admin", "/admin/"):
             self.serve_static("/admin.html")
@@ -170,6 +190,9 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/api/orders":
             self.handle_create_order()
+            return
+        if parsed.path == "/admin/setup-rich-menu":
+            self.handle_setup_rich_menu()
             return
         if parsed.path == "/line/webhook":
             self.handle_line_webhook()
@@ -182,45 +205,73 @@ class Handler(BaseHTTPRequestHandler):
     def handle_create_order(self):
         try:
             payload = read_json(self)
+            request_id = str(uuid.UUID(str(payload.get("requestId", ""))))
             order = build_order(payload)
-            db.save_order(order)
-            payment = None
-            payment_url = ""
+            fingerprint = hashlib.sha256(json.dumps(
+                payload, sort_keys=True, separators=(",", ":")
+            ).encode()).hexdigest()
+            order_id, created, payment_url = db.save_order(order, request_id, fingerprint)
+        except db.CheckoutConflict as error:
+            json_response(self, 409, {"error": str(error)})
+            return
+        except (ValueError, TypeError, AttributeError):
+            json_response(self, 400, {"error": "請核對收件資料與商品，若頁面已開啟多時請重新整理。"})
+            return
+        except Exception:
+            logging.error("無法寫入訂單")
+            json_response(self, 503, {"error": "暫時無法確認送單結果，請用原內容重試。"})
+            return
+
+        if created:
             if line_pay.is_enabled():
-                payment = line_pay.create_payment(order)
-                payment_url = payment.get("info", {}).get("paymentUrl", {}).get("web", "")
-            line_bot.notify_admin(line_bot.order_summary(order))
-            json_response(
-                self,
-                201,
-                {
-                    "order": order,
-                    "paymentUrl": payment_url,
-                    "linePay": payment,
-                },
-            )
-        except Exception as error:
-            json_response(self, 400, {"error": str(error)})
+                try:
+                    info = line_pay.create_payment(order)["info"]
+                    url = info["paymentUrl"]["web"]
+                    transaction_id = str(info["transactionId"])
+                    if not transaction_id.isdecimal() or urlparse(url).scheme != "https":
+                        raise ValueError("無效的金流回應")
+                    db.record_payment_request(order_id, transaction_id, url)
+                    payment_url = url
+                except Exception:
+                    logging.warning("付款連結待核對。單號 %s", order_id)
+            notify_order(order)
+        else:
+            order = order_public_payload(db.get_order(order_id))
+            if order["status"] != "pending_payment":
+                payment_url = ""
+        json_response(self, 201 if created else 200, {"order": order, "paymentUrl": payment_url})
 
     def handle_linepay_confirm(self, parsed):
         params = parse_qs(parsed.query)
         order_id = params.get("orderId", [""])[0]
         transaction_id = params.get("transactionId", [""])[0]
         order = db.get_order(order_id)
-        if not order:
-            self.serve_message_page("找不到訂單", "請回到 LINE 聯絡客服。")
+        if (not line_pay.is_enabled() or not transaction_id or not order
+                or order["payment_method"] != "line_pay"
+                or order["linepay_transaction_id"] != transaction_id):
+            self.serve_message_page("付款待核對", "請保留訂單編號，聯絡客服核對付款。")
             return
+        if order["status"] == "paid":
+            self.serve_message_page("付款完成", "已收到這筆訂單的款項。")
+            return
+        if order["status"] != "pending_payment":
+            self.serve_message_page("訂單狀態已變更", "請聯絡客服確認。")
+            return
+        public_order = order_public_payload(order)
         try:
-            if line_pay.is_enabled() and transaction_id:
-                line_pay.confirm_payment(transaction_id, order)
-            db.update_order_status(order_id, "paid", transaction_id, now_iso())
-            order["status"] = "paid"
-            line_bot.notify_admin("付款完成\n\n" + line_bot.order_summary(order))
-            if order.get("line_user_id"):
-                line_bot.push_text(order["line_user_id"], "付款完成，謝謝你的訂購。\n\n" + line_bot.order_summary(order))
-            self.serve_message_page("付款完成", "你的訂單已成立，請回到 LINE 查看訂單確認訊息。")
-        except Exception as error:
-            json_response(self, 400, {"error": str(error)})
+            line_pay.confirm_payment(transaction_id, public_order)
+            changed = db.mark_payment_confirmed(order_id, transaction_id, now_iso())
+        except Exception:
+            logging.warning("付款結果需對帳。單號 %s", order_id)
+            self.serve_message_page("付款待核對", "請保留訂單編號，先與客服確認再付款。")
+            return
+        if changed:
+            public_order["status"] = "paid"
+            notify_order(public_order, "付款完成\n\n")
+        elif db.get_order(order_id)["status"] != "paid":
+            self.serve_message_page("付款待核對", "請聯絡客服核對訂單狀態。")
+            return
+        self.serve_message_page("付款完成", "已收到這筆訂單的款項。")
 
     def handle_line_webhook(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -250,16 +301,10 @@ class Handler(BaseHTTPRequestHandler):
                     line_bot.reply_text(event["replyToken"], "請點下方選單「選購顏料」開始下單，或輸入「客服」留下問題。")
         json_response(self, 200, {"ok": True})
 
-    def handle_setup_rich_menu(self, parsed):
-        params = parse_qs(parsed.query)
-        token = params.get("token", [""])[0]
-        if config.APP_ENV == "production":
-            if not config.RICH_MENU_SETUP_TOKEN:
-                json_response(self, 403, {"error": "請先在 Render 設定 RICH_MENU_SETUP_TOKEN"})
-                return
-            if not hmac.compare_digest(token, config.RICH_MENU_SETUP_TOKEN):
-                json_response(self, 403, {"error": "管理密碼不正確"})
-                return
+    def handle_setup_rich_menu(self):
+        if not check_token(self, "X-Setup-Token", config.RICH_MENU_SETUP_TOKEN):
+            json_response(self, 403, {"error": "管理密碼不正確"})
+            return
         try:
             result = line_bot.setup_rich_menu()
             json_response(self, 200, {"ok": True, **result})
@@ -267,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
             json_response(self, 400, {"error": str(error)})
 
     def handle_admin_orders(self, parsed):
-        if not verify_admin_request(self, parsed):
+        if not check_token(self, "X-Admin-Token", config.ADMIN_TOKEN):
             json_response(self, 403, {"error": "管理密碼不正確"})
             return
         try:
@@ -277,7 +322,7 @@ class Handler(BaseHTTPRequestHandler):
             json_response(self, 400, {"error": str(error)})
 
     def handle_admin_order_status(self, parsed):
-        if not verify_admin_request(self, parsed):
+        if not check_token(self, "X-Admin-Token", config.ADMIN_TOKEN):
             json_response(self, 403, {"error": "管理密碼不正確"})
             return
         order_id = parsed.path.removeprefix("/api/admin/orders/").removesuffix("/status")
@@ -298,11 +343,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def serve_static(self, path):
         clean_path = path.lstrip("/") or "index.html"
-        file_path = (ROOT / clean_path).resolve()
-        if ROOT not in file_path.parents and file_path != ROOT:
-            json_response(self, 403, {"error": "禁止存取"})
+        if clean_path not in PUBLIC_FILES and not PHOTO_PATH.fullmatch(clean_path):
+            json_response(self, 404, {"error": "找不到檔案"})
             return
-        if not file_path.exists() or not file_path.is_file():
+        file_path = ROOT / clean_path
+        if file_path.resolve() != file_path or not file_path.is_file():
             json_response(self, 404, {"error": "找不到檔案"})
             return
         content = file_path.read_bytes()
@@ -333,9 +378,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def run(port=None):
     if port is None:
-        port = int(__import__("os").getenv("PORT", "8787"))
+        port = int(os.getenv("PORT", "8787"))
     db.connect().close()
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    host = os.getenv("HOST", "0.0.0.0" if config.APP_ENV == "production" else "127.0.0.1")
+    server = ThreadingHTTPServer((host, port), Handler)
     print(f"稻花香 LINE 商店後端：http://127.0.0.1:{port}")
     server.serve_forever()
 

@@ -37,10 +37,10 @@ LINE_CHANNEL_SECRET=
 RICH_MENU_SETUP_TOKEN=自行設定一組長一點的密碼
 ```
 
-2. Render 重新部署完成後，用瀏覽器打開：
+2. 由管理端以 HTTPS POST 呼叫以下路徑，在 X-Setup-Token 標頭傳入獨立選單憑證：
 
 ```text
-https://你的後端網址/admin/setup-rich-menu?token=你的管理密碼
+https://你的後端網址/admin/setup-rich-menu
 ```
 
 3. 回傳 `ok: true` 後，LINE 官方帳號的底部選單會建立成三格：
@@ -102,7 +102,7 @@ http://127.0.0.1:8787/
 3. LIFF 開啟顏料選購頁。
 4. 送出訂單。
 5. 系統建立訂單並導向 LINE Pay。
-6. 付款成功後，機器人傳送訂單確認。
+6. 付款成功後，回到網頁顯示付款結果，並嘗試通知管理者。
 7. 客服在同一個 LINE 對話裡接續處理。
 
 ## 訂單後台
@@ -113,7 +113,7 @@ http://127.0.0.1:8787/
 https://你的後端網址/admin
 ```
 
-後台管理密碼預設使用 `RICH_MENU_SETUP_TOKEN`。如果要分開設定，可在 Render Environment 另外加入：
+請在 Render Environment 設定獨立後台管理密碼：
 
 ```text
 ADMIN_TOKEN=你的後台密碼

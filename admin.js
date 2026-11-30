@@ -10,6 +10,7 @@ const els = {
   loginPanel: document.querySelector("#loginPanel"),
   ordersPanel: document.querySelector("#ordersPanel"),
   loginForm: document.querySelector("#loginForm"),
+  loginError: document.querySelector("#loginError"),
   adminToken: document.querySelector("#adminToken"),
   refreshOrders: document.querySelector("#refreshOrders"),
   logoutAdmin: document.querySelector("#logoutAdmin"),
@@ -19,7 +20,8 @@ const els = {
   orderTemplate: document.querySelector("#orderTemplate"),
 };
 
-let adminToken = localStorage.getItem("pigmentAdminToken") || "";
+localStorage.removeItem("pigmentAdminToken");
+let adminToken = "";
 
 function setLoggedIn(isLoggedIn) {
   els.loginPanel.classList.toggle("admin-panel--hidden", isLoggedIn);
@@ -109,14 +111,17 @@ async function api(path, options = {}) {
 }
 
 async function loadOrders() {
+  const requestToken = adminToken;
   els.ordersStatus.textContent = "載入中";
   try {
     const result = await api("/api/admin/orders");
+    if (requestToken !== adminToken) return;
     setLoggedIn(true);
     renderOrders(result.orders);
   } catch (error) {
+    if (requestToken !== adminToken) return;
     setLoggedIn(false);
-    els.ordersStatus.textContent = error.message;
+    els.loginError.textContent = error.message;
     if (adminToken) {
       els.adminToken.value = "";
     }
@@ -125,17 +130,23 @@ async function loadOrders() {
 
 async function updateOrderStatus(orderId, status) {
   els.ordersStatus.textContent = "更新訂單狀態中";
-  await api(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, {
-    method: "POST",
-    body: JSON.stringify({ status }),
-  });
-  await loadOrders();
+  try {
+    await api(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    });
+    await loadOrders();
+  } catch {
+    await loadOrders();
+    els.ordersStatus.textContent = "狀態更新結果待核對，請重新整理訂單。";
+  }
 }
 
 els.loginForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  els.loginError.textContent = "";
   adminToken = els.adminToken.value.trim();
-  localStorage.setItem("pigmentAdminToken", adminToken);
+  els.adminToken.value = "";
   loadOrders();
 });
 
@@ -143,12 +154,9 @@ els.refreshOrders.addEventListener("click", loadOrders);
 
 els.logoutAdmin.addEventListener("click", () => {
   adminToken = "";
-  localStorage.removeItem("pigmentAdminToken");
+  els.ordersList.replaceChildren();
+  els.orderCounts.replaceChildren();
   setLoggedIn(false);
 });
 
-if (adminToken) {
-  loadOrders();
-} else {
-  setLoggedIn(false);
-}
+setLoggedIn(false);

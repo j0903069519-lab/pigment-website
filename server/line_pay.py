@@ -42,8 +42,11 @@ def request_api(method, path, payload=None):
             "X-LINE-Authorization": sign(config.LINE_PAY_CHANNEL_SECRET, path, body, nonce),
         },
     )
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return json.loads(response.read().decode("utf-8"))
+    with urllib.request.urlopen(request, timeout=45) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    if result.get("returnCode") != "0000":
+        raise ValueError("LINE Pay 未確認這筆交易")
+    return result
 
 
 def create_payment(order):
@@ -87,5 +90,11 @@ def confirm_payment(transaction_id, order):
         "amount": order["totalPrice"],
         "currency": "TWD",
     }
-    return request_api("POST", path, payload)
+    result = request_api("POST", path, payload)
+    info = result.get("info", {})
+    if (str(info.get("transactionId")) != transaction_id
+            or info.get("orderId") != order["id"]
+            or sum(part["amount"] for part in info.get("payInfo", [])) != order["totalPrice"]):
+        raise ValueError("付款資料與訂單不符")
+    return result
 

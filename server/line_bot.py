@@ -263,7 +263,7 @@ def order_summary(order):
         [
             "",
             f"總包數：{order['totalQty']} 包",
-            f"應付金額：${order['totalPrice']}",
+            f"商品小計：${order['totalPrice']}",
             "",
             f"收件人：{order['recipient']}",
             f"電話：{order['phone']}",

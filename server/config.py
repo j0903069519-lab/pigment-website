@@ -8,7 +8,7 @@ def get_bool(name, default=False):
     return value.lower() in ("1", "true", "yes", "on")
 
 
-APP_ENV = os.getenv("APP_ENV", "development")
+APP_ENV = "production" if os.getenv("RENDER") == "true" else os.getenv("APP_ENV", "development")
 APP_BASE_URL = os.getenv("APP_BASE_URL", "http://127.0.0.1:8787")
 DATABASE_PATH = os.getenv("DATABASE_PATH", "server/orders.sqlite3")
 
@@ -17,7 +17,7 @@ LINE_CHANNEL_SECRET = os.getenv("LINE_CHANNEL_SECRET", "")
 LINE_LIFF_ID = os.getenv("LINE_LIFF_ID", "")
 LINE_ADMIN_USER_ID = os.getenv("LINE_ADMIN_USER_ID", "")
 RICH_MENU_SETUP_TOKEN = os.getenv("RICH_MENU_SETUP_TOKEN", "")
-ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", RICH_MENU_SETUP_TOKEN)
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 
 LINE_PAY_CHANNEL_ID = os.getenv("LINE_PAY_CHANNEL_ID", "")
 LINE_PAY_CHANNEL_SECRET = os.getenv("LINE_PAY_CHANNEL_SECRET", "")

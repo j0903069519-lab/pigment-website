@@ -352,17 +352,56 @@ function getCartItems() {
     .filter((item) => item.product);
 }
 
+let pendingCheckout = null;
+
+async function checkoutId(payload) {
+  const serialized = JSON.stringify(payload);
+  if (pendingCheckout?.serialized === serialized) return pendingCheckout.id;
+  // Persist only a fingerprint and a random key, never the shipping details.
+  let fingerprint;
+  if (window.crypto.subtle) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
+    fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  }
+  let previous;
+  try {
+    previous = JSON.parse(sessionStorage.getItem("pigmentCheckout") || "null");
+  } catch { /* In private browsers the in-memory key still works. */ }
+  let id = previous?.fingerprint === fingerprint && fingerprint ? previous.id : null;
+  if (!id) {
+    if (crypto.randomUUID) {
+      id = crypto.randomUUID();
+    } else {
+      // Older LAN previews support getRandomValues without a secure context.
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      bytes[6] = (bytes[6] & 15) | 64;
+      bytes[8] = (bytes[8] & 63) | 128;
+      const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+      id = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+    }
+  }
+  pendingCheckout = { serialized, id };
+  if (fingerprint) {
+    try { sessionStorage.setItem("pigmentCheckout", JSON.stringify({ fingerprint, id })); }
+    catch { /* Retry within this page remains available. */ }
+  }
+  return id;
+}
+
 async function submitOrder() {
+  if (els.submitOrder.disabled) return;
   const formData = new FormData(els.orderForm);
   const fallbackText = buildOrderText(formData);
   els.submitOrder.disabled = true;
   els.submitOrder.textContent = "送出中";
 
   try {
+    const payload = buildOrderPayload(formData);
+    payload.requestId = await checkoutId(payload);
     const response = await fetch("/api/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(buildOrderPayload(formData)),
+      body: JSON.stringify(payload),
     });
     const result = await response.json();
     if (!response.ok) {
@@ -371,22 +410,27 @@ async function submitOrder() {
 
     els.dialogStatus.textContent = result.paymentUrl
       ? "訂單已建立，準備前往 LINE Pay"
-      : "訂單已建立，LINE Pay 尚未設定";
+      : "已收到訂單，請保留單號以核對付款。";
     els.orderText.value = buildSubmittedOrderText(result.order);
     els.orderDialog.showModal();
 
+    state.cart.clear();
+    state.activeSelectionId = null;
+    pendingCheckout = null;
+    try { sessionStorage.removeItem("pigmentCheckout"); } catch { /* Storage is optional. */ }
+    render();
     if (result.paymentUrl) {
       window.setTimeout(() => {
         window.location.href = result.paymentUrl;
       }, 900);
     }
   } catch (error) {
-    els.dialogStatus.textContent = "後端尚未連線，先保留訂單文字";
+    els.dialogStatus.textContent = "尚未取得訂單回條，請保留原內容並重試。";
     els.orderText.value = `${fallbackText}\n\n送出狀態：${error.message}`;
     els.orderDialog.showModal();
   } finally {
     els.submitOrder.disabled = false;
-    els.submitOrder.textContent = "送出訂單並付款";
+    els.submitOrder.textContent = "送出訂單";
   }
 }
 
@@ -415,8 +459,6 @@ function getOrderTotals(items = getCartItems()) {
 }
 
 function buildOrderText(formData) {
-  const now = new Date();
-  const orderId = `IH${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}-${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
   const items = getCartItems();
   const totals = getOrderTotals(items);
   const lines = items.map(({ product, qty }, index) => {
@@ -425,13 +467,13 @@ function buildOrderText(formData) {
 
   return [
     "稻花香顏料訂單",
-    `訂單編號：${orderId}`,
+    "草稿（尚未取得正式單號）",
     "",
     "商品：",
     ...lines,
     "",
     `總包數：${totals.paidQty} 包`,
-    `應付金額：$${totals.totalPrice}`,
+    `商品小計：$${totals.totalPrice}`,
     "",
     `收件人：${formData.get("recipient")}`,
     `電話：${formData.get("phone")}`,
@@ -458,7 +500,7 @@ function lineBotOrderText(order, heading) {
     ...lines,
     "",
     `總包數：${order.totalQty} 包`,
-    `應付金額：$${order.totalPrice}`,
+    `商品小計：$${order.totalPrice}`,
     "",
     `收件人：${order.recipient}`,
     `電話：${order.phone}`,
