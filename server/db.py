@@ -1,5 +1,9 @@
 import json
 import sqlite3
+import logging
+import os
+import tempfile
+import threading
 from contextlib import closing
 from pathlib import Path
 
@@ -57,6 +61,27 @@ def connect():
         )
     """)
     return conn
+
+
+_backup_lock = threading.Lock()
+
+
+def backup_after_change():
+    """Save a verified snapshot on a second volume when this host is configured for it."""
+    if not config.ORDER_BACKUP_DIR:
+        return
+    directory = Path(config.ORDER_BACKUP_DIR)
+    try:
+        with _backup_lock, tempfile.TemporaryDirectory(dir=directory) as tmp:
+            snapshot = Path(tmp) / "orders.sqlite3"
+            with closing(connect()) as live, closing(sqlite3.connect(snapshot)) as copy:
+                live.backup(copy)
+                if copy.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise RuntimeError("SQLite 備份檢查失敗")
+            snapshot.chmod(0o600)
+            os.replace(snapshot, directory / "orders-latest.sqlite3")
+    except (OSError, RuntimeError, sqlite3.Error):
+        logging.exception("訂單已寫入，第二顆磁碟的備份失敗")
 
 
 class CheckoutConflict(ValueError):

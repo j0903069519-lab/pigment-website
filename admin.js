@@ -1,5 +1,6 @@
 const statusLabels = {
-  pending_payment: "待付款",
+  pending_quote: "待核庫存與報價",
+  pending_payment: "已報價，待付款",
   paid: "已付款",
   preparing: "備貨中",
   shipped: "已出貨",

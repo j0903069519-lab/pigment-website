@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <script>
       if (location.hostname === "j0903069519-lab.github.io" && location.pathname.startsWith("/pigment-website/")) {
-        location.replace("https://pigment-line-shop.onrender.com/");
+        location.replace("https://pigment.fishshrimpstudio.com/");
       }
     </script>
     <title>稻花香顏料訂購</title>
@@ -15,7 +15,7 @@
     <main class="app-shell">
       <header class="topbar">
         <div>
-          <p class="eyebrow">Pigment order</p>
+          <a href="#catalog">選顏料</a> · <a href="#checkout">看詢貨單</a>
           <h1>稻花香顏料訂購</h1>
         </div>
         <div class="topbar__meta">
@@ -24,19 +24,21 @@
         </div>
       </header>
 
-      <aside class="checkout-panel checkout-panel--top" aria-label="訂單與收件資料">
+      <aside id="checkout" class="checkout-panel checkout-panel--top" aria-label="訂單與收件資料">
         <div class="checkout-summary">
           <div class="panel-heading compact">
             <div>
-              <h2>訂單</h2>
+              <h2>詢貨單</h2>
               <p id="cartSummary">尚未選擇顏料</p>
             </div>
             <button id="clearCart" class="ghost-button" type="button">清空</button>
           </div>
 
           <div id="cartItems" class="cart-items empty">選好顏料後會顯示在這裡</div>
+          <p>每包 120 元／15 克。先詢貨，我們會核對現貨並告知含運總額，等你確認後再付款。</p>
+          <p>收件資料用於聯絡、估算運費與後續寄送。數量變更、取消或退換貨可向
+          <a href="https://line.me/R/ti/p/%40159tjtem">稻花香 LINE 客服</a>提供詢貨單號。</p>
         </div>
-
         <form method="post" action="/api/orders" id="orderForm" class="order-form">
           <label>
             <span>收件人</span>
@@ -54,7 +56,7 @@
             <span>備註</span>
             <textarea name="note" rows="2" placeholder="可填希望出貨時間、替代色等"></textarea>
           </label>
-          <button id="submitOrder" class="primary-button" type="submit">送出訂單</button>
+          <button id="submitOrder" class="primary-button" type="submit">送出詢貨單</button>
         </form>
       </aside>
 
@@ -72,7 +74,7 @@
           </div>
         </aside>
 
-        <section class="catalog-panel" aria-label="顏料清單">
+        <section id="catalog" class="catalog-panel" aria-label="顏料清單">
           <div class="panel-heading">
             <div>
               <h2>選擇顏料</h2>
@@ -91,8 +93,8 @@
       <form method="dialog" class="dialog-card">
         <div class="panel-heading compact">
           <div>
-            <h2>訂單內容</h2>
-            <p id="dialogStatus">請保留訂單編號以便查詢</p>
+            <h2>詢貨內容</h2>
+            <p id="dialogStatus">請保留詢貨單號以便查詢</p>
           </div>
           <button class="icon-button" value="close" aria-label="關閉" type="submit">×</button>
         </div>

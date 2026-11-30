@@ -22,7 +22,7 @@
 
     <section id="loginPanel" class="admin-panel">
       <h2>管理登入</h2>
-      <p class="admin-muted">請輸入 Render 裡設定的管理密碼。</p>
+      <p class="admin-muted">請輸入稻花香商店的管理密碼。</p>
       <p id="loginError" role="alert"></p>
       <form method="post" id="loginForm" class="admin-login">
         <label>
@@ -53,7 +53,8 @@
           <p class="order-created admin-muted"></p>
         </div>
         <select class="order-status">
-          <option value="pending_payment">待付款</option>
+          <option value="pending_quote">待核庫存與報價</option>
+          <option value="pending_payment">已報價，待付款</option>
           <option value="paid">已付款</option>
           <option value="preparing">備貨中</option>
           <option value="shipped">已出貨</option>
@@ -74,7 +75,7 @@
           <strong class="order-total-qty"></strong>
         </div>
         <div>
-          <span>金額</span>
+          <span>商品小計</span>
           <strong class="order-total-price"></strong>
         </div>
       </div>

@@ -11,7 +11,7 @@ from . import config
 
 
 def is_enabled():
-    return bool(config.LINE_PAY_CHANNEL_ID and config.LINE_PAY_CHANNEL_SECRET)
+    return bool(config.ONLINE_PAYMENT_ENABLED and config.LINE_PAY_CHANNEL_ID and config.LINE_PAY_CHANNEL_SECRET)
 
 
 def api_base():

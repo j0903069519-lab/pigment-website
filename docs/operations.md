@@ -2,6 +2,12 @@
 
 2026-11-30 本機候選版本。正式 Render 設定與部署版本須登入核實。
 
+## 正式站與值班方式
+
+正式商店為 https://pigment.fishshrimpstudio.com/ ，後台為同網址的 /admin 。公開網站經專用 Cloudflare Tunnel 連到 mini。SQLite 只由 mini 寫入，詢貨單與狀態異動後，另以 SQLite backup 保存一份經檢查的私有副本。舊 Render 服務保留原 LINE Webhook 和 LIFF 入口，購物與後台引導到正式網域，舊站不再寫單。以下 Render 設定留作歷史接續，除非明確執行主機遷移，勿將它啟用為另一個接單主站。
+
+店主在後台查「待核庫存與報價」，以詢貨單號核對款式和數量，依客人提供的電話或客人主動聯絡的官方 LINE 回覆含運總額。確認報價後改為待付款，核實入帳再標已付款，備貨及出貨後更新狀態。取消或退換貨沿同一單號聯絡。現階段使用人工查單與報價；付款連結、管理員推播均未啟用。
+
 ## 網站位置
 
 - 線上商店：https://pigment-line-shop.onrender.com

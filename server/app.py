@@ -21,7 +21,7 @@ PRODUCTS_PATH = ROOT / "data" / "pigments.json"
 
 PUBLIC_FILES = {
     "index.html", "app.js", "styles.css", "admin.html", "admin.js", "admin.css",
-    "data/pigments.json", "assets/line-rich-menu.png",
+    "data/pigments.json", "assets/line-rich-menu.png", "liff-entry.html",
 }
 PHOTO_PATH = re.compile(r"assets/product-photos/P[0-9]+-[A-Za-z0-9_-]+\.jpg")
 
@@ -119,8 +119,8 @@ def build_order(payload):
         "items": items,
         "totalQty": total_qty,
         "totalPrice": total_price,
-        "status": "pending_payment",
-        "paymentMethod": "line_pay" if line_pay.is_enabled() else "unconfirmed",
+        "status": "pending_payment" if line_pay.is_enabled() else "pending_quote",
+        "paymentMethod": "line_pay" if line_pay.is_enabled() else "manual_quote",
         "createdAt": created_at,
         "updatedAt": created_at,
     }
@@ -234,6 +234,7 @@ class Handler(BaseHTTPRequestHandler):
                     payment_url = url
                 except Exception:
                     logging.warning("付款連結待核對。單號 %s", order_id)
+            db.backup_after_change()
             notify_order(order)
         else:
             order = order_public_payload(db.get_order(order_id))
@@ -266,6 +267,7 @@ class Handler(BaseHTTPRequestHandler):
             self.serve_message_page("付款待核對", "請保留訂單編號，先與客服確認再付款。")
             return
         if changed:
+            db.backup_after_change()
             public_order["status"] = "paid"
             notify_order(public_order, "付款完成\n\n")
         elif db.get_order(order_id)["status"] != "paid":
@@ -288,9 +290,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif "付款" in text:
                     line_bot.reply_text(
                         event["replyToken"],
-                        "付款說明\n\n目前 LINE Pay 串接入口已預留，正式收款資料開通後就能直接線上付款。\n\n"
-                        "現階段可先送出訂單，我們確認後會在 LINE 回覆付款方式。\n\n"
-                        "顏料：每包 $120 / 15克",
+                        "請先送出詢貨單。我們核對庫存、運費與總金額後會與你聯絡，"
+                        "等你確認報價後再付款。客服查詢時請提供詢貨單號。",
                     )
                 elif "選購" in text or "下單" in text:
                     if config.LINE_LIFF_ID:
@@ -326,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
             json_response(self, 403, {"error": "管理密碼不正確"})
             return
         order_id = parsed.path.removeprefix("/api/admin/orders/").removesuffix("/status")
-        allowed_statuses = {"pending_payment", "paid", "preparing", "shipped", "canceled"}
+        allowed_statuses = {"pending_quote", "pending_payment", "paid", "preparing", "shipped", "canceled"}
         try:
             payload = read_json(self)
             status = payload.get("status", "")
@@ -336,6 +337,7 @@ class Handler(BaseHTTPRequestHandler):
                 json_response(self, 404, {"error": "找不到訂單"})
                 return
             db.update_order_status(order_id, status, updated_at=now_iso())
+            db.backup_after_change()
             order = db.get_order(order_id)
             json_response(self, 200, {"order": order_public_payload(order)})
         except Exception as error:
@@ -376,12 +378,47 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+SHOP_ORIGIN = "https://pigment.fishshrimpstudio.com"
+
+
+class RenderEntryHandler(Handler):
+    """Keep the original signed LINE webhook while all orders live on the mini."""
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path in {"/", "/index.html"}:
+            # LIFF initializes on its registered endpoint before leaving it.
+            params = parse_qs(parsed.query)
+            if "line/" in self.headers.get("User-Agent", "").lower() or any(
+                key.startswith("liff.") or key in {"code", "state"} for key in params
+            ):
+                self.serve_static("/liff-entry.html")
+                return
+        if parsed.path == "/api/config":
+            json_response(self, 200, {"lineLiffId": config.LINE_LIFF_ID})
+            return
+        destination = "/admin" if parsed.path in {"/admin", "/admin/", "/admin.html"} else "/"
+        self.send_response(302)
+        self.send_header("Location", SHOP_ORIGIN + destination)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def do_POST(self):
+        if urlparse(self.path).path == "/line/webhook":
+            self.handle_line_webhook()
+            return
+        json_response(self, 409, {"error": "商店已搬家，請前往 " + SHOP_ORIGIN + " 重新詢貨。"})
+
+
 def run(port=None):
     if port is None:
         port = int(os.getenv("PORT", "8787"))
-    db.connect().close()
+    on_legacy_render = os.getenv("RENDER_EXTERNAL_HOSTNAME") == "pigment-line-shop.onrender.com"
+    handler = RenderEntryHandler if on_legacy_render else Handler
+    if not on_legacy_render:
+        db.connect().close()
     host = os.getenv("HOST", "0.0.0.0" if config.APP_ENV == "production" else "127.0.0.1")
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = ThreadingHTTPServer((host, port), handler)
     print(f"稻花香 LINE 商店後端：http://127.0.0.1:{port}")
     server.serve_forever()
 

@@ -159,10 +159,7 @@ async function initLine() {
     }
     if (state.lineLiffId && window.liff) {
       await liff.init({ liffId: state.lineLiffId });
-      if (!liff.isLoggedIn()) {
-        liff.login();
-        return;
-      }
+      if (!liff.isLoggedIn()) return;
       state.lineProfile = await liff.getProfile();
     }
   } catch (error) {
@@ -410,7 +407,7 @@ async function submitOrder() {
 
     els.dialogStatus.textContent = result.paymentUrl
       ? "訂單已建立，準備前往 LINE Pay"
-      : "已收到訂單，請保留單號以核對付款。";
+      : "已收到詢貨單。店主將核對庫存及含運總額，請保留單號。";
     els.orderText.value = buildSubmittedOrderText(result.order);
     els.orderDialog.showModal();
 
@@ -430,7 +427,7 @@ async function submitOrder() {
     els.orderDialog.showModal();
   } finally {
     els.submitOrder.disabled = false;
-    els.submitOrder.textContent = "送出訂單";
+    els.submitOrder.textContent = "送出詢貨單";
   }
 }
 
@@ -466,7 +463,7 @@ function buildOrderText(formData) {
   });
 
   return [
-    "稻花香顏料訂單",
+    "稻花香顏料詢貨單",
     "草稿（尚未取得正式單號）",
     "",
     "商品：",
@@ -483,7 +480,7 @@ function buildOrderText(formData) {
 }
 
 function buildSubmittedOrderText(order) {
-  return lineBotOrderText(order, "訂單已建立");
+  return lineBotOrderText(order, "詢貨已登記");
 }
 
 function lineBotOrderText(order, heading) {
@@ -492,9 +489,9 @@ function lineBotOrderText(order, heading) {
   });
 
   return [
-    "稻花香顏料訂單",
+    "稻花香顏料詢貨單",
     heading,
-    `訂單編號：${order.id}`,
+    `詢貨單號：${order.id}`,
     "",
     "商品：",
     ...lines,

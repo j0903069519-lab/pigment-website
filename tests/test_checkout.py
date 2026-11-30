@@ -29,7 +29,7 @@ class ShopTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as old:
             old.execute(db.SCHEMA)
         stack.enter_context(patch.multiple(
-            config, APP_ENV="production", DATABASE_PATH=str(self.path),
+            config, APP_ENV="production", DATABASE_PATH=str(self.path), ORDER_BACKUP_DIR="",
             ADMIN_TOKEN="fixture-admin", LINE_ADMIN_USER_ID="", LINE_CHANNEL_ACCESS_TOKEN="",
             LINE_PAY_CHANNEL_ID="", LINE_PAY_CHANNEL_SECRET="", LINE_CHANNEL_SECRET="test",
         ))
@@ -85,11 +85,11 @@ class ShopTests(unittest.TestCase):
         status, result = self.send_order()
         self.assertEqual(status, 201)
         order_id = result["order"]["id"]
-        self.assertEqual(result["order"]["paymentMethod"], "unconfirmed")
+        self.assertEqual(result["order"]["paymentMethod"], "manual_quote")
         self.assertEqual(result["order"]["totalPrice"], 240)
         self.assertEqual(result["paymentUrl"], "")
         self.request("GET", f"/linepay/confirm?orderId={order_id}")
-        self.assertEqual(db.get_order(order_id)["status"], "pending_payment")
+        self.assertEqual(db.get_order(order_id)["status"], "pending_quote")
 
     def test_gateway_confirmation_and_replay(self):
         transaction = "999999999999999991"
@@ -150,6 +150,20 @@ class ShopTests(unittest.TestCase):
             self.assertEqual(db.get_order("fixture-old")["status"], "shipped")
             self.assertEqual(self.send_order()[0], 200)
             self.assertEqual(len(db.list_orders()), 2)
+
+    def test_quote_and_status_are_backed_up(self):
+        with patch.object(config, "ORDER_BACKUP_DIR", str(self.directory)):
+            _, receipt = self.send_order()
+            order = receipt["order"]
+            self.assertEqual(order["status"], "pending_quote")
+            snapshot = self.directory / "orders-latest.sqlite3"
+            with closing(sqlite3.connect(snapshot)) as conn:
+                self.assertEqual(conn.execute("SELECT total_price FROM orders").fetchone(), (240,))
+            code, _ = self.request("POST", "/api/admin/orders/" + order["id"] + "/status",
+                                   {"status": "pending_payment"}, {"X-Admin-Token": "fixture-admin"})
+            self.assertEqual(code, 200)
+            with closing(sqlite3.connect(snapshot)) as conn:
+                self.assertEqual(conn.execute("SELECT status FROM orders").fetchone(), ("pending_payment",))
 
     def test_production_requires_existing_private_db(self):
         for path in ("relative.db", str(self.directory / "absent.db")):

@@ -27,10 +27,10 @@
 
 ## 本機測試
 
-現行 Render 商店（自有網域待綁定）：
+正式顏料商店（mini 執行，WorkSSD 保存詢貨資料）：
 
 ```text
-https://pigment-line-shop.onrender.com/
+https://pigment.fishshrimpstudio.com/
 ```
 
 開發時使用隔離的假訂單庫。啟動時可指定 HOST、PORT 與 DATABASE_PATH：
