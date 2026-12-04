@@ -59,15 +59,25 @@ const els = {
   cartItems: document.querySelector("#cartItems"),
   clearCart: document.querySelector("#clearCart"),
   orderForm: document.querySelector("#orderForm"),
-  orderDialog: document.querySelector("#orderDialog"),
-  orderText: document.querySelector("#orderText"),
-  copyOrder: document.querySelector("#copyOrder"),
-  closeDialog: document.querySelector("#closeDialog"),
   submitOrder: document.querySelector("#submitOrder"),
-  dialogStatus: document.querySelector("#dialogStatus"),
+  receipt: document.querySelector("#receipt"),
+  receiptTitle: document.querySelector("#receiptTitle"),
+  receiptMessage: document.querySelector("#receiptMessage"),
+  receiptFacts: document.querySelector("#receiptFacts"),
+  receiptId: document.querySelector("#receiptId"),
+  receiptStatus: document.querySelector("#receiptStatus"),
+  receiptTotal: document.querySelector("#receiptTotal"),
+  receiptNext: document.querySelector("#receiptNext"),
+  receiptStorage: document.querySelector("#receiptStorage"),
+  refreshReceipt: document.querySelector("#refreshReceipt"),
+  copyReceipt: document.querySelector("#copyReceipt"),
+  details: document.querySelector("#receiptDetails"),
+  orderText: document.querySelector("#orderText"),
 };
 
 async function init() {
+  bindEvents();
+  if (checkout) refreshReceipt();
   await initLine();
   const response = await fetch("data/pigments.json");
   state.products = await response.json();
@@ -80,7 +90,8 @@ async function init() {
   });
 
   buildFilters();
-  bindEvents();
+  catalogReady = true;
+  els.submitOrder.disabled = busy;
   render();
 }
 
@@ -141,13 +152,9 @@ function bindEvents() {
     submitOrder();
   });
 
-  els.copyOrder.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(els.orderText.value);
-    els.copyOrder.textContent = "已複製";
-    window.setTimeout(() => {
-      els.copyOrder.textContent = "複製文字";
-    }, 1200);
-  });
+  els.refreshReceipt.addEventListener("click", refreshReceipt);
+  els.copyReceipt.addEventListener("click", () => copyText(els.receiptId.textContent));
+  document.querySelector("#copyDetails").addEventListener("click", () => copyText(els.orderText.value));
 }
 
 async function initLine() {
@@ -157,7 +164,14 @@ async function initLine() {
       const config = await response.json();
       state.lineLiffId = config.lineLiffId || "";
     }
-    if (state.lineLiffId && window.liff) {
+    if (state.lineLiffId) {
+      if (!window.liff) await new Promise((resolve, reject) => {
+        const sdk = document.createElement("script");
+        sdk.src = "https://static.line-scdn.net/liff/edge/2/sdk.js";
+        sdk.onload = resolve;
+        sdk.onerror = reject;
+        document.head.append(sdk);
+      });
       await liff.init({ liffId: state.lineLiffId });
       if (!liff.isLoggedIn()) return;
       state.lineProfile = await liff.getProfile();
@@ -349,86 +363,167 @@ function getCartItems() {
     .filter((item) => item.product);
 }
 
-let pendingCheckout = null;
+// The private random key lives only on this browser. Reuse it until the server
+// acknowledges the submission, even after a reload or an interrupted response.
+const storageKey = "pigmentLastCheckout";
+let checkout;
+let storageAvailable = true;
+try {
+  checkout = JSON.parse(localStorage.getItem(storageKey));
+  if (!checkout?.requestId) {
+    const legacy = JSON.parse(sessionStorage.getItem("pigmentCheckout"));
+    checkout = legacy?.id ? { requestId: legacy.id, received: false } : null;
+  }
+} catch { checkout = null; }
+let busy = false;
+let catalogReady = false;
 
-async function checkoutId(payload) {
-  const serialized = JSON.stringify(payload);
-  if (pendingCheckout?.serialized === serialized) return pendingCheckout.id;
-  // Persist only a fingerprint and a random key, never the shipping details.
-  let fingerprint;
-  if (window.crypto.subtle) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
-    fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-  }
-  let previous;
+function rememberCheckout(requestId, received) {
+  checkout = { requestId, received };
   try {
-    previous = JSON.parse(sessionStorage.getItem("pigmentCheckout") || "null");
-  } catch { /* In private browsers the in-memory key still works. */ }
-  let id = previous?.fingerprint === fingerprint && fingerprint ? previous.id : null;
-  if (!id) {
-    if (crypto.randomUUID) {
-      id = crypto.randomUUID();
-    } else {
-      // Older LAN previews support getRandomValues without a secure context.
-      const bytes = crypto.getRandomValues(new Uint8Array(16));
-      bytes[6] = (bytes[6] & 15) | 64;
-      bytes[8] = (bytes[8] & 63) | 128;
-      const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-      id = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
-    }
-  }
-  pendingCheckout = { serialized, id };
-  if (fingerprint) {
-    try { sessionStorage.setItem("pigmentCheckout", JSON.stringify({ fingerprint, id })); }
-    catch { /* Retry within this page remains available. */ }
-  }
-  return id;
+    localStorage.setItem(storageKey, JSON.stringify(checkout));
+    sessionStorage.removeItem("pigmentCheckout");
+    storageAvailable = true;
+  } catch { storageAvailable = false; }
 }
 
-async function submitOrder() {
-  if (els.submitOrder.disabled) return;
-  const formData = new FormData(els.orderForm);
-  const fallbackText = buildOrderText(formData);
-  els.submitOrder.disabled = true;
-  els.submitOrder.textContent = "送出中";
+function setBusy(value) {
+  busy = value;
+  els.orderForm.inert = value;
+  els.productGrid.inert = value;
+  els.clearCart.disabled = value;
+  els.submitOrder.disabled = value || !catalogReady;
+  els.refreshReceipt.disabled = value;
+}
 
+function showProgress(title, message, next = "") {
+  els.receipt.hidden = false;
+  els.receiptTitle.textContent = title;
+  els.receiptMessage.textContent = message;
+  els.receiptNext.textContent = next;
+  els.receiptStorage.textContent = storageAvailable
+    ? "此瀏覽器會記住最近一次詢貨。換裝置或清除瀏覽資料前，請先保留單號。"
+    : "此瀏覽器無法保存回條，請複製單號或截圖。";
+}
+
+const stages = {
+  pending_quote: ["待店主核對庫存與報價", "目前不用付款。店主會核對現貨與運費，告知含運總額，等你同意後再付款。"],
+  pending_payment: ["待付款", "請先核對店主提供的含運總額及付款方式。已付款可提供單號請店主對帳。"],
+  paid: ["已付款", "店主已確認款項，接下來會安排備貨。"],
+  preparing: ["備貨中", "店主正在準備寄送，查詢寄送細節可提供單號聯絡客服。"],
+  shipped: ["已出貨", "查詢配送或收貨問題，可提供單號聯絡客服。"],
+  canceled: ["已取消", "如需了解取消或退款情形，可提供單號聯絡客服。"],
+};
+
+function showReceipt(order) {
+  const [status, next] = stages[order.status] || ["待店主核對", "請提供單號聯絡客服。"];
+  showProgress("已收到你的詢貨單", "店主已可在後台查到這一單。", next);
+  els.receiptId.textContent = order.id;
+  els.receiptTotal.textContent = `${order.totalQty} 包，NT$${Number(order.totalPrice).toLocaleString("zh-TW")}（未含運費）`;
+  els.receiptStatus.textContent = status;
+  els.receiptFacts.hidden = false;
+  els.copyReceipt.hidden = false;
+}
+
+async function copyText(text) {
   try {
-    const payload = buildOrderPayload(formData);
-    payload.requestId = await checkoutId(payload);
-    const response = await fetch("/api/orders", {
+    await navigator.clipboard.writeText(text);
+    els.receiptMessage.textContent = "已複製，可貼給稻花香客服。";
+  } catch {
+    els.receiptMessage.textContent = "請長按文字複製，或截圖保留單號。";
+  }
+}
+
+async function postJson(path, payload) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: controller.signal,
     });
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || "訂單送出失敗");
-    }
+    return { status: response.status, result: await response.json() };
+  } finally { clearTimeout(timer); }
+}
 
-    els.dialogStatus.textContent = result.paymentUrl
-      ? "訂單已建立，準備前往 LINE Pay"
-      : "已收到詢貨單。店主將核對庫存及含運總額，請保留單號。";
+function clearSubmittedCart() {
+  state.cart.clear();
+  state.activeSelectionId = null;
+  els.orderForm.reset();
+  render();
+}
+
+async function refreshReceipt() {
+  if (!checkout || busy) return;
+  setBusy(true);
+  showProgress("正在查詢這次詢貨", "正在向商店查詢，請稍候。");
+  try {
+    const { status, result } = await postJson("/api/receipt", { requestId: checkout.requestId });
+    if (status === 404) {
+      if (checkout.received) {
+        showProgress("暫時查不到已登記的詢貨", "請先提供原單號向客服核對，避免再次送單。");
+      } else {
+        showProgress("目前還查不到回條", "請稍後再查。若要重送，請用原來的品項與收件資料送出，系統會沿用這次詢貨識別碼。");
+      }
+      return;
+    }
+    if (status !== 200 || !result.receipt?.id) throw new Error();
+    if (!checkout.received) clearSubmittedCart();
+    rememberCheckout(checkout.requestId, true);
+    showReceipt(result.receipt);
+  } catch {
+    showProgress("暫時無法更新進度", "請確認網路後再按「查詢這次進度」。若已取得單號，也可以向客服核對。");
+  } finally { setBusy(false); }
+}
+
+async function submitOrder() {
+  if (busy || !catalogReady) return;
+  const payload = buildOrderPayload(new FormData(els.orderForm));
+  setBusy(true);
+  els.submitOrder.textContent = "正在送出…";
+  els.receiptFacts.hidden = true;
+  els.copyReceipt.hidden = true;
+  els.details.hidden = true;
+  els.details.open = false;
+  els.orderText.value = "";
+  try {
+    const requestId = checkout && !checkout.received ? checkout.requestId : newRequestId();
+    rememberCheckout(requestId, false);
+    showProgress("正在送出詢貨單", "正在等候商店回條，請稍候。");
+    els.receipt.focus();
+    const { status, result } = await postJson("/api/orders", { ...payload, requestId });
+    if (status === 400) {
+      showProgress("請修正詢貨資料", result.error || "請檢查收件資料與商品後重新送出。");
+      return;
+    }
+    if (status === 409) {
+      showProgress("同一次詢貨已有紀錄", "請先按「查詢這次進度」取回原單。變更品項或收件資料請聯絡客服。");
+      return;
+    }
+    if (![200, 201].includes(status) || !result.order?.id) throw new Error();
+    rememberCheckout(requestId, true);
+    showReceipt(result.order);
     els.orderText.value = buildSubmittedOrderText(result.order);
-    els.orderDialog.showModal();
-
-    state.cart.clear();
-    state.activeSelectionId = null;
-    pendingCheckout = null;
-    try { sessionStorage.removeItem("pigmentCheckout"); } catch { /* Storage is optional. */ }
-    render();
-    if (result.paymentUrl) {
-      window.setTimeout(() => {
-        window.location.href = result.paymentUrl;
-      }, 900);
-    }
-  } catch (error) {
-    els.dialogStatus.textContent = "尚未取得訂單回條，請保留原內容並重試。";
-    els.orderText.value = `${fallbackText}\n\n送出狀態：${error.message}`;
-    els.orderDialog.showModal();
+    els.details.hidden = false;
+    clearSubmittedCart();
+    if (result.paymentUrl) window.location.assign(result.paymentUrl);
+  } catch {
+    showProgress("還無法確認是否送達", "請先按「查詢這次進度」。若查無回條，可用原內容重送，系統會核對同一次詢貨。");
   } finally {
-    els.submitOrder.disabled = false;
+    setBusy(false);
     els.submitOrder.textContent = "送出詢貨單";
   }
+}
+
+function newRequestId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
 function buildOrderPayload(formData) {
@@ -453,30 +548,6 @@ function getOrderTotals(items = getCartItems()) {
     paidQty,
     totalPrice,
   };
-}
-
-function buildOrderText(formData) {
-  const items = getCartItems();
-  const totals = getOrderTotals(items);
-  const lines = items.map(({ product, qty }, index) => {
-    return `${index + 1}. ${product.name}（${product.color} / 色號 ${product.code} / ${getProductWeight(product)} / 每包 $${getProductPrice(product)}） x ${qty} 包`;
-  });
-
-  return [
-    "稻花香顏料詢貨單",
-    "草稿（尚未取得正式單號）",
-    "",
-    "商品：",
-    ...lines,
-    "",
-    `總包數：${totals.paidQty} 包`,
-    `商品小計：$${totals.totalPrice}`,
-    "",
-    `收件人：${formData.get("recipient")}`,
-    `電話：${formData.get("phone")}`,
-    `地址：${formData.get("address")}`,
-    `備註：${formData.get("note") || "無"}`,
-  ].join("\n");
 }
 
 function buildSubmittedOrderText(order) {

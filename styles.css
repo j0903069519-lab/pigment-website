@@ -478,47 +478,27 @@ label span {
   resize: vertical;
 }
 
-dialog {
-  width: min(720px, calc(100% - 32px));
-  padding: 0;
-  border: 0;
+.receipt {
+  background: white;
+  color: #161616;
+  padding: clamp(16px, 3vw, 28px);
+  margin-bottom: 18px;
+  border: 1px solid #444;
   border-radius: 8px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
+  line-height: 1.6;
 }
 
-dialog::backdrop {
-  background: rgba(21, 25, 24, 0.5);
-}
-
-.dialog-card {
-  padding: 18px;
-  background: var(--panel);
-}
-
-.icon-button {
-  width: 42px;
-  border-radius: 50%;
-  color: var(--ink);
-  background: #eee6d5;
-  font-size: 28px;
-}
-
-.order-text {
-  width: 100%;
-  min-height: 320px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  resize: vertical;
-}
-
-.dialog-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 12px;
-}
-
+.receipt h2 { font-size: 1.5rem; }
+.receipt p { margin-top: 8px; }
+.receipt dl { margin: 14px 0; }
+.receipt dt { font-size: 0.9rem; }
+.receipt dd { margin: 0 0 6px; font-weight: 700; overflow-wrap: anywhere; }
+.receipt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.receipt-actions button { background: white; color: #111; border: 1px solid; padding: 8px 12px; border-radius: 6px; }
+.receipt a { color: inherit; }
+.receipt details { margin-top: 12px; }
+.receipt textarea { display: block; width: 100%; margin: 8px 0; }
+#receiptStorage { font-size: 0.9rem; }
 .empty-state {
   grid-column: 1 / -1;
   padding: 40px 16px;
@@ -598,8 +578,7 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
 
-  .panel-heading,
-  .dialog-actions {
+  .panel-heading {
     grid-template-columns: 1fr;
   }
 }

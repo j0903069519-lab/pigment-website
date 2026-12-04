@@ -188,6 +188,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/receipt":
+            self.handle_receipt()
+            return
         if parsed.path == "/api/orders":
             self.handle_create_order()
             return
@@ -201,6 +204,24 @@ class Handler(BaseHTTPRequestHandler):
             self.handle_admin_order_status(parsed)
             return
         json_response(self, 404, {"error": "找不到這個 API"})
+
+    def handle_receipt(self):
+        try:
+            data = read_json(self)
+            request_id = str(uuid.UUID(str(data["requestId"])))
+        except (ValueError, TypeError, KeyError):
+            json_response(self, 400, {"error": "無效的回條識別碼"})
+            return
+        try:
+            receipt = db.get_receipt(request_id)
+        except Exception:
+            logging.exception("讀取詢貨回條失敗")
+            json_response(self, 503, {"error": "暫時無法查詢"})
+            return
+        if receipt is None:
+            json_response(self, 404, {"error": "目前查無這次詢貨"})
+        else:
+            json_response(self, 200, {"receipt": receipt})
 
     def handle_create_order(self):
         try:

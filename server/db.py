@@ -149,6 +149,17 @@ def mark_payment_confirmed(order_id, transaction_id, updated_at):
         return changed.rowcount == 1
 
 
+def get_receipt(request_id):
+    with closing(connect()) as conn:
+        row = conn.execute("""
+            SELECT o.id, o.total_qty AS totalQty, o.total_price AS totalPrice,
+                   o.status, o.updated_at AS updatedAt
+            FROM checkouts c JOIN orders o ON o.id = c.order_id
+            WHERE c.request_id = ?
+        """, (request_id,)).fetchone()
+    return dict(row) if row else None
+
+
 def get_order(order_id):
     with closing(connect()) as conn, conn:
         row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()

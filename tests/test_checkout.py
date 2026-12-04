@@ -78,6 +78,21 @@ class ShopTests(unittest.TestCase):
         self.payload["items"][0]["qty"] = 3
         self.assertEqual(self.send_order()[0], 409)
 
+    def test_private_receipt_after_interrupted_checkout(self):
+        key = {"requestId": self.payload["requestId"]}
+        self.assertEqual(self.request("POST", "/api/receipt", key)[0], 404)
+        _, result = self.send_order()
+        order = result["order"]
+        status, data = self.request("POST", "/api/receipt", key)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["receipt"], {
+            field: order[field] for field in ("id", "totalQty", "totalPrice", "status", "updatedAt")
+        })
+        self.assertEqual(self.request("POST", "/api/receipt", {"requestId": order["id"]})[0], 400)
+        self.assertEqual(self.request("POST", "/api/receipt", {"requestId": str(uuid.uuid4())})[0], 404)
+        db.update_order_status(order["id"], "shipped", app.now_iso())
+        self.assertEqual(self.request("POST", "/api/receipt", key)[1]["receipt"]["status"], "shipped")
+
     def test_validation_and_manual_payment(self):
         self.payload["phone"] = ""
         self.assertEqual(self.send_order()[0], 400)

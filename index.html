@@ -9,7 +9,7 @@
       }
     </script>
     <title>稻花香顏料訂購</title>
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=receipt1">
   </head>
   <body>
     <main class="app-shell">
@@ -23,6 +23,28 @@
           <span id="selectedCount">已選 0 件</span>
         </div>
       </header>
+
+      <section id="receipt" class="receipt" tabindex="-1" aria-labelledby="receiptTitle" hidden>
+        <h2 id="receiptTitle"></h2>
+        <p id="receiptMessage" role="status"></p>
+        <dl id="receiptFacts" hidden>
+          <dt>詢貨單號</dt><dd id="receiptId"></dd>
+          <dt>商品小計</dt><dd id="receiptTotal"></dd>
+          <dt>目前進度</dt><dd id="receiptStatus"></dd>
+        </dl>
+        <p id="receiptNext"></p>
+        <div class="receipt-actions">
+          <button type="button" id="refreshReceipt">查詢這次進度</button>
+          <button type="button" id="copyReceipt" hidden>複製單號</button>
+          <a href="https://line.me/R/ti/p/%40159tjtem">聯絡稻花香 LINE 客服</a>
+        </div>
+        <details id="receiptDetails" hidden>
+          <summary>查看本次詢貨明細</summary>
+          <textarea id="orderText" rows="8" aria-label="本次詢貨明細" readonly></textarea>
+          <button type="button" id="copyDetails">複製明細</button>
+        </details>
+        <p id="receiptStorage"></p>
+      </section>
 
       <aside id="checkout" class="checkout-panel checkout-panel--top" aria-label="訂單與收件資料">
         <div class="checkout-summary">
@@ -56,7 +78,7 @@
             <span>備註</span>
             <textarea name="note" rows="2" placeholder="可填希望出貨時間、替代色等"></textarea>
           </label>
-          <button id="submitOrder" class="primary-button" type="submit">送出詢貨單</button>
+          <button id="submitOrder" class="primary-button" type="submit" disabled>送出詢貨單</button>
         </form>
       </aside>
 
@@ -89,24 +111,7 @@
       </section>
     </main>
 
-    <dialog id="orderDialog">
-      <form method="dialog" class="dialog-card">
-        <div class="panel-heading compact">
-          <div>
-            <h2>詢貨內容</h2>
-            <p id="dialogStatus">請保留詢貨單號以便查詢</p>
-          </div>
-          <button class="icon-button" value="close" aria-label="關閉" type="submit">×</button>
-        </div>
-        <textarea id="orderText" class="order-text" readonly></textarea>
-        <div class="dialog-actions">
-          <button id="copyOrder" class="secondary-button" type="button">複製文字</button>
-          <button id="closeDialog" class="primary-button" value="close" type="submit">完成</button>
-        </div>
-      </form>
-    </dialog>
 
-    <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-    <script src="app.js"></script>
+    <script src="app.js?v=receipt1"></script>
   </body>
 </html>
