@@ -85,13 +85,50 @@ class ShopTests(unittest.TestCase):
         order = result["order"]
         status, data = self.request("POST", "/api/receipt", key)
         self.assertEqual(status, 200)
-        self.assertEqual(data["receipt"], {
-            field: order[field] for field in ("id", "totalQty", "totalPrice", "status", "updatedAt")
-        })
+        expected = {field: order[field] for field in ("id", "totalQty", "totalPrice", "status", "updatedAt")}
+        self.assertEqual(data["receipt"], dict(expected, quote=None, lines=[{"name":"朱紅", "code":"10", "qty":2}]))
         self.assertEqual(self.request("POST", "/api/receipt", {"requestId": order["id"]})[0], 400)
         self.assertEqual(self.request("POST", "/api/receipt", {"requestId": str(uuid.uuid4())})[0], 404)
         db.update_order_status(order["id"], "shipped", app.now_iso())
         self.assertEqual(self.request("POST", "/api/receipt", key)[1]["receipt"]["status"], "shipped")
+
+    def test_quote_revision_confirmation_and_recovery(self):
+        _, result = self.send_order()
+        order_id = result["order"]["id"]
+        url = "/api/admin/orders/" + order_id
+        admin = {"X-Admin-Token": "fixture-admin"}
+        key = {"requestId": self.payload["requestId"]}
+        def receipt():
+            return self.request("POST", "/api/receipt", key)[1]["receipt"]
+
+        self.assertEqual(self.request("POST", url + "/quote", {"shipping": 10})[0], 403)
+        self.assertEqual(self.request("POST", url + "/quote", {"shipping": -1}, admin)[0], 400)
+        self.assertEqual(self.request("POST", url + "/quote", {"shipping": 20}, admin)[0], 200)
+        first = receipt()["quote"]["version"]
+        self.assertEqual(self.request("POST", url + "/quote", {"shipping": 0, "version": first}, admin)[0], 200)
+        self.assertEqual(self.request("POST", url + "/status", {"status":"paid"}, admin)[0], 400)
+        shared = self.request("GET", "/api/admin/orders", headers=admin)[1]["orders"][0]["quoteKey"]
+        self.assertNotEqual(shared, key["requestId"])
+        self.assertEqual(self.request("POST", "/api/receipt", {"requestId":shared})[1]["receipt"], receipt())
+        self.assertEqual(self.request("POST", "/api/receipt/accept", dict(key, version=first))[0], 409)
+        current = receipt()["quote"]
+        self.assertFalse(current["accepted"])
+        payload = {"requestId": shared, "version": current["version"]}
+        with patch.object(config, "ORDER_BACKUP_DIR", str(self.directory)):
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                codes = list(pool.map(lambda _: self.request("POST", "/api/receipt/accept", payload)[0], range(3)))
+        self.assertEqual(codes, [200, 200, 200])
+        self.assertEqual(receipt()["status"], "pending_payment")
+        self.assertEqual(receipt()["quote"], dict(current, accepted=True))
+        with patch.object(config, "DATABASE_PATH", str(self.directory / "orders-latest.sqlite3")):
+            self.assertEqual(db.get_receipt(shared), receipt())
+            self.assertTrue(receipt()["quote"]["accepted"])
+        self.assertEqual(self.request("POST", url + "/quote", {"shipping":1,"version":current["version"]}, admin)[0], 409)
+        self.assertEqual(self.request("POST", url + "/status", {"status":"paid"}, admin)[0], 200)
+        self.assertEqual(self.request("POST", "/api/receipt/accept", payload)[1]["receipt"]["status"], "paid")
+        self.assertEqual(self.request("POST", url + "/status", {"status":"canceled"}, admin)[0], 200)
+        self.assertEqual(self.request("POST", "/api/receipt/accept", payload)[0], 409)
+        self.assertEqual(len(db.list_orders()), 1)
 
     def test_validation_and_manual_payment(self):
         self.payload["phone"] = ""

@@ -1,6 +1,6 @@
 const statusLabels = {
   pending_quote: "待核庫存與報價",
-  pending_payment: "已報價，待付款",
+  pending_payment: "待付款",
   paid: "已付款",
   preparing: "備貨中",
   shipped: "已出貨",
@@ -50,17 +50,81 @@ function setText(root, selector, value) {
 }
 
 function renderCounts(orders) {
+  const labels = {...statusLabels, quoted: "等客人確認"};
   const counts = orders.reduce((result, order) => {
-    result[order.status] = (result[order.status] || 0) + 1;
+    const stage = order.status === "pending_quote" && order.quote ? "quoted" : order.status;
+    result[stage] = (result[stage] || 0) + 1;
     return result;
   }, {});
   els.orderCounts.replaceChildren(
-    ...Object.entries(statusLabels).map(([status, label]) => {
+    ...Object.entries(labels).map(([status, label]) => {
       const item = document.createElement("span");
       item.textContent = `${label} ${counts[status] || 0}`;
       return item;
     }),
   );
+}
+
+function renderQuote(node, order) {
+  const panel = node.querySelector(".order-quote");
+  if (order.paymentMethod !== "manual_quote") {
+    panel.hidden = true;
+    return;
+  }
+  const quote = order.quote;
+  const form = panel.querySelector(".quote-form");
+  const fee = form.elements.shipping;
+  const amount = panel.querySelector(".quote-amount");
+  const feedback = panel.querySelector(".quote-feedback");
+  const waiting = order.status === "pending_quote";
+  const title = waiting && quote ? "已報價，等客人確認購買"
+    : order.status === "pending_payment" && quote?.accepted ? "客人已確認購買，請核對收款"
+    : statusLabels[order.status];
+  panel.querySelector(".quote-stage").textContent = title;
+  form.hidden = !waiting;
+  const showAmount = () => {
+    const shipping = waiting && fee.value !== "" ? fee.valueAsNumber : quote?.shipping;
+    amount.textContent = Number.isInteger(shipping) && shipping >= 0
+      ? `商品 NT$${order.totalPrice} ＋ 運費 NT$${shipping} ＝ 含運 NT$${order.totalPrice + shipping}` : "";
+  };
+  if (quote) fee.value = quote.shipping;
+  showAmount();
+  fee.addEventListener("input", showAmount);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      await api(`/api/admin/orders/${encodeURIComponent(order.id)}/quote`, {
+        method: "POST", body: JSON.stringify({shipping: fee.valueAsNumber, version: quote?.version || null})
+      });
+      await loadOrders();
+      els.ordersStatus.textContent = "報價已儲存。請複製訊息，私下通知這位客人。";
+    } catch (error) { feedback.textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+  if (order.quoteKey) {
+    panel.querySelector(".quote-share").hidden = false;
+    const link = panel.querySelector(".quote-url");
+    link.value = location.origin + "/#q=" + order.quoteKey;
+    panel.querySelector(".copy-quote").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(`稻花香顏料｜${order.id}
+${title}
+含運總額 NT$${order.totalPrice + quote.shipping}
+請從專屬連結查看：${link.value}`);
+        feedback.textContent = "已複製，可貼給這位客人。";
+      } catch { link.select(); feedback.textContent = "請複製已選取的專屬連結。"; }
+    });
+  }
+  const next = {pending_quote:["canceled"], pending_payment:["paid","canceled"],
+                paid:["preparing","canceled"], preparing:["shipped","canceled"]};
+  if (quote || waiting) {
+    for (const opt of node.querySelectorAll(".order-status option")) {
+      opt.disabled = opt.value !== order.status && !(next[order.status] || []).includes(opt.value);
+      if (opt.value === order.status) opt.textContent = title;
+    }
+  }
 }
 
 function renderOrders(orders) {
@@ -83,6 +147,7 @@ function renderOrders(orders) {
     status.value = order.status;
     status.addEventListener("change", () => updateOrderStatus(order.id, status.value));
 
+    renderQuote(node, order);
     const items = node.querySelector(".order-items");
     for (const item of order.items || []) {
       const row = document.createElement("div");

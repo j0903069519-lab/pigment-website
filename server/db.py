@@ -4,6 +4,7 @@ import logging
 import os
 import tempfile
 import threading
+import uuid
 from contextlib import closing
 from pathlib import Path
 
@@ -58,6 +59,15 @@ def connect():
             payload_hash TEXT NOT NULL,
             order_id TEXT NOT NULL UNIQUE,
             payment_url TEXT NOT NULL DEFAULT ''
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS quotes (
+            order_id TEXT PRIMARY KEY REFERENCES orders(id),
+            shipping INTEGER NOT NULL CHECK(shipping >= 0),
+            version TEXT NOT NULL,
+            share_key TEXT UNIQUE NOT NULL,
+            accepted_at TEXT
         )
     """)
     return conn
@@ -149,20 +159,73 @@ def mark_payment_confirmed(order_id, transaction_id, updated_at):
         return changed.rowcount == 1
 
 
+QUOTE_COLUMNS = "q.shipping, q.version, q.accepted_at, q.share_key"
+JOIN_QUOTE = " FROM orders o LEFT JOIN quotes q ON q.order_id = o.id "
+RECEIPT_KEY = """(q.share_key = ? OR o.id = (
+    SELECT order_id FROM checkouts WHERE request_id = ?
+))"""
+
+
+def quote_summary(row):
+    if row["shipping"] is None:
+        return None
+    return {"shipping": row["shipping"], "version": row["version"],
+            "accepted": row["accepted_at"] is not None}
+
+
 def get_receipt(request_id):
     with closing(connect()) as conn:
-        row = conn.execute("""
-            SELECT o.id, o.total_qty AS totalQty, o.total_price AS totalPrice,
-                   o.status, o.updated_at AS updatedAt
-            FROM checkouts c JOIN orders o ON o.id = c.order_id
-            WHERE c.request_id = ?
-        """, (request_id,)).fetchone()
-    return dict(row) if row else None
+        row = conn.execute(
+            "SELECT o.id, o.total_qty AS totalQty, o.total_price AS totalPrice, "
+            "o.status, o.updated_at AS updatedAt, o.items_json, " + QUOTE_COLUMNS +
+            JOIN_QUOTE + "WHERE " + RECEIPT_KEY, (request_id, request_id)
+        ).fetchone()
+    if row is None:
+        return None
+    receipt = {field: row[field] for field in ("id", "totalQty", "totalPrice", "status", "updatedAt")}
+    receipt["quote"] = quote_summary(row)
+    receipt["lines"] = [{"name": item["product"]["name"], "code": item["product"]["code"],
+                         "qty": item["qty"]} for item in json.loads(row["items_json"])]
+    return receipt
+
+
+def issue_quote(order_id, shipping, previous_version, timestamp):
+    if type(shipping) is not int or shipping < 0 or shipping > 2147483647:
+        raise ValueError("請輸入非負整數運費，免運請填 0。")
+    with closing(connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT o.status, o.payment_method, " + QUOTE_COLUMNS +
+                           JOIN_QUOTE + "WHERE o.id = ?", (order_id,)).fetchone()
+        if (not row or row["status"] != "pending_quote" or row["payment_method"] != "manual_quote"
+                or row["version"] != previous_version):
+            raise CheckoutConflict("這張單已更新，請重新整理核對。")
+        conn.execute("""
+            INSERT INTO quotes(order_id, shipping, version, share_key) VALUES (?, ?, ?, ?)
+            ON CONFLICT(order_id) DO UPDATE SET shipping=excluded.shipping, version=excluded.version
+        """, (order_id, shipping, str(uuid.uuid4()), str(uuid.uuid4())))
+        conn.execute("UPDATE orders SET updated_at=? WHERE id=?", (timestamp, order_id))
+
+
+def accept_quote(key, version, timestamp):
+    with closing(connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT o.id, o.status, " + QUOTE_COLUMNS + JOIN_QUOTE +
+                           "WHERE " + RECEIPT_KEY, (key, key)).fetchone()
+        if not row or row["version"] is None or row["version"] != version or row["status"] == "canceled":
+            raise CheckoutConflict("報價已變更或無法確認，請重新查看最新進度。")
+        if row["accepted_at"]:
+            return False
+        if row["status"] != "pending_quote":
+            raise CheckoutConflict("訂單狀態已變更，請重新查詢。")
+        conn.execute("UPDATE quotes SET accepted_at=? WHERE order_id=?", (timestamp, row["id"]))
+        conn.execute("UPDATE orders SET status='pending_payment', updated_at=? WHERE id=?",
+                     (timestamp, row["id"]))
+        return True
 
 
 def get_order(order_id):
     with closing(connect()) as conn, conn:
-        row = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+        row = conn.execute("SELECT o.*, " + QUOTE_COLUMNS + JOIN_QUOTE + "WHERE o.id = ?", (order_id,)).fetchone()
     if not row:
         return None
     order = dict(row)
@@ -173,12 +236,7 @@ def get_order(order_id):
 def list_orders(limit=200):
     with closing(connect()) as conn, conn:
         rows = conn.execute(
-            """
-            SELECT *
-            FROM orders
-            ORDER BY created_at DESC
-            LIMIT ?
-            """,
+            "SELECT o.*, " + QUOTE_COLUMNS + JOIN_QUOTE + "ORDER BY o.created_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
     orders = []
@@ -191,6 +249,14 @@ def list_orders(limit=200):
 
 def update_order_status(order_id, status, updated_at=None):
     with closing(connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT o.status, " + QUOTE_COLUMNS + JOIN_QUOTE + "WHERE o.id=?",
+                           (order_id,)).fetchone()
+        if row and row["version"] and status != row["status"]:
+            allowed = {"pending_quote": {"canceled"}, "pending_payment": {"paid", "canceled"},
+                       "paid": {"preparing", "canceled"}, "preparing": {"shipped", "canceled"}}
+            if status not in allowed.get(row["status"], set()):
+                raise CheckoutConflict("請先核對目前進度，再依序處理。")
         conn.execute(
             "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
             (status, updated_at, order_id),

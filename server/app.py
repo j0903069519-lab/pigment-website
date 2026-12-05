@@ -64,6 +64,7 @@ def check_token(handler, name, expected):
 def order_public_payload(order):
     return {
         "id": order["id"],
+        "quote": db.quote_summary(order) if "shipping" in order else None,
         "lineUserId": order.get("line_user_id") or order.get("lineUserId", ""),
         "lineDisplayName": order.get("line_display_name") or order.get("lineDisplayName", ""),
         "recipient": order.get("recipient", ""),
@@ -188,8 +189,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        if parsed.path == "/api/receipt":
-            self.handle_receipt()
+        if parsed.path.startswith("/api/admin/orders/") and parsed.path.endswith("/quote"):
+            self.handle_quote(parsed)
+            return
+        if parsed.path in {"/api/receipt", "/api/receipt/accept"}:
+            self.handle_receipt(accept=parsed.path.endswith("/accept"))
             return
         if parsed.path == "/api/orders":
             self.handle_create_order()
@@ -205,7 +209,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         json_response(self, 404, {"error": "找不到這個 API"})
 
-    def handle_receipt(self):
+    def handle_quote(self, parsed):
+        if not check_token(self, "X-Admin-Token", config.ADMIN_TOKEN):
+            json_response(self, 403, {"error": "需要後台登入"})
+            return
+        try:
+            order_id = parsed.path.removeprefix("/api/admin/orders/").removesuffix("/quote")
+            data = read_json(self)
+            db.issue_quote(order_id, data["shipping"], data.get("version"), now_iso())
+            db.backup_after_change()
+            json_response(self, 200, {"ok": True})
+        except db.CheckoutConflict as error:
+            json_response(self, 409, {"error": str(error)})
+        except (ValueError, KeyError, TypeError):
+            json_response(self, 400, {"error": "請核對運費資料。"})
+
+    def handle_receipt(self, accept=False):
         try:
             data = read_json(self)
             request_id = str(uuid.UUID(str(data["requestId"])))
@@ -213,7 +232,12 @@ class Handler(BaseHTTPRequestHandler):
             json_response(self, 400, {"error": "無效的回條識別碼"})
             return
         try:
+            if accept and db.accept_quote(request_id, data.get("version"), now_iso()):
+                db.backup_after_change()
             receipt = db.get_receipt(request_id)
+        except db.CheckoutConflict as error:
+            json_response(self, 409, {"error": str(error)})
+            return
         except Exception:
             logging.exception("讀取詢貨回條失敗")
             json_response(self, 503, {"error": "暫時無法查詢"})
@@ -338,7 +362,8 @@ class Handler(BaseHTTPRequestHandler):
             json_response(self, 403, {"error": "管理密碼不正確"})
             return
         try:
-            orders = [order_public_payload(order) for order in db.list_orders()]
+            orders = [dict(order_public_payload(order), quoteKey=order["share_key"])
+                      for order in db.list_orders()]
             json_response(self, 200, {"orders": orders})
         except Exception as error:
             json_response(self, 400, {"error": str(error)})

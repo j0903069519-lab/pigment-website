@@ -154,3 +154,11 @@
     max-width: none;
   }
 }
+
+.admin-body, .admin-panel { background: #fff; }
+.order-quote { padding: 12px 0; border-top: 1px solid var(--line); }
+.order-quote h3 { margin: 0 0 6px; }
+.order-quote p { margin: 6px 0; }
+.order-quote form, .quote-share { display: grid; gap: 8px; margin-top: 12px; max-width: 35rem; }
+.order-quote input, .order-quote button { display: block; width: 100%; min-height: 44px; padding: 8px; }
+.order-quote button { color: white; background: #191919; border: none; border-radius: 6px; }

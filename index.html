@@ -8,20 +8,14 @@
         location.replace("https://pigment.fishshrimpstudio.com/");
       }
     </script>
-    <title>稻花香顏料訂購</title>
-    <link rel="stylesheet" href="styles.css?v=receipt1">
+    <title>稻花香新顏彩｜選購顏料</title>
+    <link rel="stylesheet" href="styles.css?v=shop2">
   </head>
   <body>
     <main class="app-shell">
       <header class="topbar">
-        <div>
-          <a href="#catalog">選顏料</a> · <a href="#checkout">看詢貨單</a>
-          <h1>稻花香顏料訂購</h1>
-        </div>
-        <div class="topbar__meta">
-          <span id="productCount">0 款顏料</span>
-          <span id="selectedCount">已選 0 件</span>
-        </div>
+        <h1>稻花香新顏彩</h1>
+        <nav aria-label="商店"><a href="#shop">選顏料</a><a href="#receipt">我的詢貨進度</a></nav>
       </header>
 
       <section id="receipt" class="receipt" tabindex="-1" aria-labelledby="receiptTitle" hidden>
@@ -30,14 +24,17 @@
         <dl id="receiptFacts" hidden>
           <dt>詢貨單號</dt><dd id="receiptId"></dd>
           <dt>商品小計</dt><dd id="receiptTotal"></dd>
-          <dt>目前進度</dt><dd id="receiptStatus"></dd>
         </dl>
-        <p id="receiptNext"></p>
+        <ul id="receiptLines" aria-label="已詢貨品項"></ul>
+        <p id="quoteAmount" hidden></p>
+        <button id="acceptQuote" class="primary-button" type="button" hidden></button>
+        <a id="editInquiry" href="#checkout" hidden>返回核對詢貨資料</a>
         <div class="receipt-actions">
-          <button type="button" id="refreshReceipt">查詢這次進度</button>
+          <button type="button" id="refreshReceipt">更新進度</button>
           <button type="button" id="copyReceipt" hidden>複製單號</button>
-          <a href="https://line.me/R/ti/p/%40159tjtem">聯絡稻花香 LINE 客服</a>
+          <a id="contactShop" href="https://line.me/R/ti/p/%40159tjtem">聯絡稻花香 LINE 客服</a>
         </div>
+        <p id="copyFeedback" role="status"></p>
         <details id="receiptDetails" hidden>
           <summary>查看本次詢貨明細</summary>
           <textarea id="orderText" rows="8" aria-label="本次詢貨明細" readonly></textarea>
@@ -46,18 +43,19 @@
         <p id="receiptStorage"></p>
       </section>
 
-      <aside id="checkout" class="checkout-panel checkout-panel--top" aria-label="訂單與收件資料">
+      <aside hidden id="checkout" class="checkout-panel checkout-panel--top" aria-label="訂單與收件資料">
         <div class="checkout-summary">
           <div class="panel-heading compact">
             <div>
-              <h2>詢貨單</h2>
+              <h2>核對詢貨內容</h2>
               <p id="cartSummary">尚未選擇顏料</p>
             </div>
+            <a href="#shop">繼續選貨</a>
             <button id="clearCart" class="ghost-button" type="button">清空</button>
           </div>
 
           <div id="cartItems" class="cart-items empty">選好顏料後會顯示在這裡</div>
-          <p>每包 120 元／15 克。先詢貨，我們會核對現貨並告知含運總額，等你確認後再付款。</p>
+          <p>送出後，店主會先確認庫存與運費。收到含運報價後，你可以再決定是否購買。</p>
           <p>收件資料用於聯絡、估算運費與後續寄送。數量變更、取消或退換貨可向
           <a href="https://line.me/R/ti/p/%40159tjtem">稻花香 LINE 客服</a>提供詢貨單號。</p>
         </div>
@@ -78,11 +76,13 @@
             <span>備註</span>
             <textarea name="note" rows="2" placeholder="可填希望出貨時間、替代色等"></textarea>
           </label>
-          <button id="submitOrder" class="primary-button" type="submit" disabled>送出詢貨單</button>
+          <button id="submitOrder" class="primary-button" type="submit" disabled>送出詢貨，等待報價</button>
         </form>
       </aside>
 
-      <section class="order-layout">
+      <section id="shop" aria-label="挑選顏料">
+        <div class="shop-intro"><h2>選購顏料</h2><p>先選顏色與包數，店主報價後再確認購買。</p></div>
+        <div class="order-layout">
         <aside class="filters" aria-label="顏料篩選">
           <label class="field-label" for="searchInput">搜尋名稱或色號</label>
           <div class="search-box">
@@ -99,19 +99,24 @@
         <section id="catalog" class="catalog-panel" aria-label="顏料清單">
           <div class="panel-heading">
             <div>
-              <h2>選擇顏料</h2>
+              <h2 id="productCount">顏料</h2>
               <p id="resultSummary">正在載入顏料資料</p>
             </div>
             <button id="clearFilters" class="ghost-button" type="button">清除篩選</button>
           </div>
-          <div id="paginationTop" class="pagination" aria-label="商品分頁"></div>
+
           <div id="productGrid" class="product-grid"></div>
           <div id="paginationBottom" class="pagination pagination--bottom" aria-label="商品分頁"></div>
         </section>
+        </div>
+        <div id="cartDock" class="cart-dock" hidden>
+          <div><strong id="selectedCount"></strong><small>商品小計，運費另計</small></div>
+          <a class="primary-button" href="#checkout">查看已選・填寫詢貨單</a>
+        </div>
       </section>
     </main>
 
 
-    <script src="app.js?v=receipt1"></script>
+    <script src="app.js?v=shop2"></script>
   </body>
 </html>

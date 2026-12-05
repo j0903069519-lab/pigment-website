@@ -4,14 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>稻花香後台</title>
-  <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/admin.css">
+  <link rel="stylesheet" href="/styles.css?v=shop2">
+  <link rel="stylesheet" href="/admin.css?v=shop2">
 </head>
 <body class="admin-body">
   <main class="admin-shell">
     <header class="admin-header">
       <div>
-        <p class="eyebrow">Admin</p>
         <h1>稻花香訂單後台</h1>
       </div>
       <div class="admin-actions">
@@ -52,9 +51,9 @@
           <strong class="order-id"></strong>
           <p class="order-created admin-muted"></p>
         </div>
-        <select class="order-status">
+        <select class="order-status" aria-label="更新訂單進度">
           <option value="pending_quote">待核庫存與報價</option>
-          <option value="pending_payment">已報價，待付款</option>
+          <option value="pending_payment">待付款</option>
           <option value="paid">已付款</option>
           <option value="preparing">備貨中</option>
           <option value="shipped">已出貨</option>
@@ -79,12 +78,28 @@
           <strong class="order-total-price"></strong>
         </div>
       </div>
+      <section class="order-quote">
+        <h3 class="quote-stage"></h3>
+        <p class="quote-amount"></p>
+        <form class="quote-form" hidden>
+          <label>核對全單庫存後，填寫運費（元）
+            <input name="shipping" type="number" inputmode="numeric" min="0" step="1" required placeholder="免運請填 0">
+          </label>
+          <button type="submit">儲存含運報價</button>
+        </form>
+        <div class="quote-share" hidden>
+          <p>請將專屬連結私下傳給這位客人。客人開啟後可看報價與進度。</p>
+          <label>客人專屬連結<input type="text" class="quote-url" readonly></label>
+          <button type="button" class="copy-quote">複製給客人的訊息</button>
+        </div>
+        <p class="quote-feedback" role="status"></p>
+      </section>
       <div class="order-address"></div>
       <div class="order-items"></div>
       <div class="order-note"></div>
     </article>
   </template>
 
-  <script src="/admin.js" defer></script>
+  <script src="/admin.js?v=shop2" defer></script>
 </body>
 </html>

@@ -52,7 +52,6 @@ const els = {
   colorFilters: document.querySelector("#colorFilters"),
   clearFilters: document.querySelector("#clearFilters"),
   productGrid: document.querySelector("#productGrid"),
-  paginationTop: document.querySelector("#paginationTop"),
   paginationBottom: document.querySelector("#paginationBottom"),
   resultSummary: document.querySelector("#resultSummary"),
   cartSummary: document.querySelector("#cartSummary"),
@@ -65,9 +64,7 @@ const els = {
   receiptMessage: document.querySelector("#receiptMessage"),
   receiptFacts: document.querySelector("#receiptFacts"),
   receiptId: document.querySelector("#receiptId"),
-  receiptStatus: document.querySelector("#receiptStatus"),
   receiptTotal: document.querySelector("#receiptTotal"),
-  receiptNext: document.querySelector("#receiptNext"),
   receiptStorage: document.querySelector("#receiptStorage"),
   refreshReceipt: document.querySelector("#refreshReceipt"),
   copyReceipt: document.querySelector("#copyReceipt"),
@@ -77,7 +74,12 @@ const els = {
 
 async function init() {
   bindEvents();
-  if (checkout) refreshReceipt();
+  const sharedKey = location.hash.match(/^#q=([0-9a-f-]{36})$/i)?.[1];
+  if (sharedKey) rememberCheckout(sharedKey, true);
+  const requested = location.hash.slice(1);
+  const start = ["shop", "checkout", "receipt"].includes(requested) ? requested : checkout ? "receipt" : "shop";
+  history.replaceState(null, "", "#" + start);
+  switchView();
   await initLine();
   const response = await fetch("data/pigments.json");
   state.products = await response.json();
@@ -116,9 +118,9 @@ function bindEvents() {
     render();
   });
 
-  els.productGrid.addEventListener("click", (event) => {
+  function changeQuantity(event) {
     const button = event.target.closest("[data-action]");
-    if (!button) return;
+    if (!button || busy) return;
 
     const id = button.dataset.id;
     const qty = state.cart.get(id) || 0;
@@ -132,7 +134,19 @@ function bindEvents() {
       state.activeSelectionId = state.cart.has(id) ? id : null;
     }
     render();
+  }
+
+  els.productGrid.addEventListener("click", changeQuantity);
+  els.cartItems.addEventListener("click", changeQuantity);
+  window.addEventListener("hashchange", () => {
+    // Opening another private quote link can be a same-document navigation.
+    if (/^#q=[0-9a-f-]{36}$/i.test(location.hash)) location.reload();
+    else switchView();
   });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !els.receipt.hidden && checkout) refreshReceipt();
+  });
+  document.querySelector("#acceptQuote").addEventListener("click", acceptQuote);
 
   document.addEventListener("click", (event) => {
     const button = event.target.closest("[data-page]");
@@ -287,7 +301,6 @@ function renderPagination({ currentPage, totalPages }) {
   const html = controls
     ? `<span>頁面</span>${controls}`
     : "";
-  els.paginationTop.innerHTML = html;
   els.paginationBottom.innerHTML = html;
 }
 
@@ -325,7 +338,9 @@ function renderCart() {
   const items = getCartItems();
   const totals = getOrderTotals(items);
   const totalQty = totals.paidQty;
-  els.selectedCount.textContent = `已選 ${totalQty} 件`;
+  els.selectedCount.textContent = `${totalQty} 包 · NT$${totals.totalPrice.toLocaleString("zh-TW")}`;
+  document.querySelector("#cartDock").hidden = !totalQty;
+  els.orderForm.hidden = !totalQty;
   els.cartSummary.textContent = items.length
     ? `${items.length} 款顏料，共 ${totals.paidQty} 包，合計 $${totals.totalPrice}`
     : "尚未選擇顏料";
@@ -338,17 +353,17 @@ function renderCart() {
 
   els.cartItems.className = "cart-items";
   els.cartItems.innerHTML = `
-    <div class="cart-total">
-      <span>共 ${totals.paidQty} 包</span>
-      <strong>$${totals.totalPrice}</strong>
-    </div>
     ${items.map(({ product, qty }) => `
     <div class="cart-item">
       <div>
         <strong>${escapeHtml(product.name)}</strong>
         <small>${escapeHtml(product.color)}色系 / 色號 ${escapeHtml(product.code)} / ${escapeHtml(getProductWeight(product))}</small>
       </div>
-      <div class="cart-qty">${qty}</div>
+      <div class="stepper">
+        <button type="button" data-action="decrease" data-id="${product.id}" aria-label="減少${escapeHtml(product.name)}">−</button>
+        <output>${qty}</output>
+        <button type="button" data-action="increase" data-id="${product.id}" aria-label="增加${escapeHtml(product.name)}">+</button>
+      </div>
     </div>
   `).join("")}
   `;
@@ -377,6 +392,26 @@ try {
 } catch { checkout = null; }
 let busy = false;
 let catalogReady = false;
+let displayedVersion = null;
+
+function switchView() {
+  const view = ["checkout", "receipt"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "shop";
+  for (const id of ["shop", "receipt", "checkout"]) document.getElementById(id).hidden = view !== id;
+  window.scrollTo(0, 0);
+  if (view !== "receipt") return;
+  if (checkout) {
+    refreshReceipt();
+  } else {
+    showProgress("這裡還沒有詢貨紀錄", "已送過詢貨？請用原本的瀏覽器開啟，或聯絡店主索取這一單的專屬連結。");
+    els.refreshReceipt.hidden = true;
+  }
+}
+
+function enterReceipt() {
+  if (location.hash !== "#receipt") history.pushState(null, "", "#receipt");
+  switchView();
+}
+
 
 function rememberCheckout(requestId, received) {
   checkout = { requestId, received };
@@ -396,41 +431,91 @@ function setBusy(value) {
   els.refreshReceipt.disabled = value;
 }
 
-function showProgress(title, message, next = "") {
-  els.receipt.hidden = false;
+function showProgress(title, message) {
+  document.querySelector("#acceptQuote").hidden = true;
+  document.querySelector("#editInquiry").hidden = true;
+  els.refreshReceipt.hidden = !checkout;
+  displayedVersion = null;
   els.receiptTitle.textContent = title;
   els.receiptMessage.textContent = message;
-  els.receiptNext.textContent = next;
+  document.querySelector("#copyFeedback").textContent = "";
+  document.querySelector("#quoteAmount").hidden = true;
   els.receiptStorage.textContent = storageAvailable
     ? "此瀏覽器會記住最近一次詢貨。換裝置或清除瀏覽資料前，請先保留單號。"
     : "此瀏覽器無法保存回條，請複製單號或截圖。";
 }
 
 const stages = {
-  pending_quote: ["待店主核對庫存與報價", "目前不用付款。店主會核對現貨與運費，告知含運總額，等你同意後再付款。"],
-  pending_payment: ["待付款", "請先核對店主提供的含運總額及付款方式。已付款可提供單號請店主對帳。"],
-  paid: ["已付款", "店主已確認款項，接下來會安排備貨。"],
-  preparing: ["備貨中", "店主正在準備寄送，查詢寄送細節可提供單號聯絡客服。"],
-  shipped: ["已出貨", "查詢配送或收貨問題，可提供單號聯絡客服。"],
-  canceled: ["已取消", "如需了解取消或退款情形，可提供單號聯絡客服。"],
+  pending_quote: ["已收到詢貨，尚未買到", "店主會核對庫存和運費。收到含運報價後，再決定是否購買。"],
+  pending_payment: ["待付款，尚未確認收款", "請與店主核對報價及付款方式。"],
+  paid: ["購買完成，店主已收款", "店主會安排備貨。"],
+  preparing: ["已買到，正在備貨", "店主正在準備你的顏料。"],
+  shipped: ["已買到，商品已寄出", "需要查配送進度時，可提供下方單號聯絡店主。"],
+  canceled: ["這張訂單已取消", "如已付款，請提供單號聯絡店主核對。"],
 };
 
 function showReceipt(order) {
-  const [status, next] = stages[order.status] || ["待店主核對", "請提供單號聯絡客服。"];
-  showProgress("已收到你的詢貨單", "店主已可在後台查到這一單。", next);
+  const quote = order.quote;
+  const canAccept = order.status === "pending_quote" && quote && !quote.accepted;
+  let [title, next] = stages[order.status] || ["進度待核對", "請提供下方單號聯絡店主。"];
+  if (canAccept) {
+    title = "店主已確認有貨，等你決定";
+    next = "請核對商品與含運總額。同意後按下方按鈕確認購買。";
+  } else if (order.status === "pending_payment" && quote?.accepted) {
+    title = "已確認購買，等待付款";
+    next = "請依店主告知的方式付款。還沒收到付款資訊，可用下方 LINE 聯絡店主；已付款請等店主確認入帳。";
+  }
+  showProgress(title, next);
   els.receiptId.textContent = order.id;
-  els.receiptTotal.textContent = `${order.totalQty} 包，NT$${Number(order.totalPrice).toLocaleString("zh-TW")}（未含運費）`;
-  els.receiptStatus.textContent = status;
+  const contact = document.querySelector("#contactShop");
+  contact.href = "https://line.me/R/oaMessage/%40159tjtem/?" +
+    encodeURIComponent(`客服您好，我想查詢詢貨單 ${order.id} 的進度。`);
+  contact.textContent = "用 LINE 詢問這一單";
+  els.receiptTotal.textContent = `${order.totalQty} 包 · NT$${order.totalPrice.toLocaleString("zh-TW")}`;
   els.receiptFacts.hidden = false;
   els.copyReceipt.hidden = false;
+  const lines = order.lines || (order.items || []).map(({product, qty}) => ({...product, qty}));
+  document.querySelector("#receiptLines").replaceChildren(...lines.map(item => {
+    const li = document.createElement("li");
+    li.textContent = `${item.name} · 色號 ${item.code} × ${item.qty} 包`;
+    return li;
+  }));
+  const amount = document.querySelector("#quoteAmount");
+  amount.hidden = false;
+  amount.textContent = quote
+    ? `運費 NT$${quote.shipping}　含運總額 NT$${(order.totalPrice + quote.shipping).toLocaleString("zh-TW")}`
+    : order.status === "pending_quote" ? "含運總額待店主報價，目前不用付款。" : "運費及含運總額請依店主報價核對。";
+  if (canAccept) {
+    displayedVersion = quote.version;
+    const button = document.querySelector("#acceptQuote");
+    button.textContent = `確認購買 · NT$${(order.totalPrice + quote.shipping).toLocaleString("zh-TW")}`;
+    button.hidden = false;
+  }
+}
+
+async function acceptQuote() {
+  if (busy || !displayedVersion) return;
+  const version = displayedVersion;
+  setBusy(true);
+  showProgress("正在確認購買", "正在向店主登記你同意的報價。");
+  try {
+    const {status, result} = await postJson("/api/receipt/accept", {requestId: checkout.requestId, version});
+    if (status === 409) {
+      showProgress("報價或進度已有變更", "請按「更新進度」，核對最新總額再確認。");
+    } else if (status === 200 && result.receipt) {
+      showReceipt(result.receipt);
+    } else throw new Error();
+  } catch {
+    showProgress("購買確認結果待查", "請按「更新進度」查原單，無須重新詢貨。");
+  } finally { setBusy(false); }
 }
 
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
-    els.receiptMessage.textContent = "已複製，可貼給稻花香客服。";
+    document.querySelector("#copyFeedback").textContent = "已複製，可貼給稻花香客服。";
   } catch {
-    els.receiptMessage.textContent = "請長按文字複製，或截圖保留單號。";
+    document.querySelector("#copyFeedback").textContent = "請長按文字複製，或截圖保留單號。";
   }
 }
 
@@ -467,6 +552,7 @@ async function refreshReceipt() {
       } else {
         showProgress("目前還查不到回條", "請稍後再查。若要重送，請用原來的品項與收件資料送出，系統會沿用這次詢貨識別碼。");
       }
+      document.querySelector("#editInquiry").hidden = checkout.received;
       return;
     }
     if (status !== 200 || !result.receipt?.id) throw new Error();
@@ -474,7 +560,7 @@ async function refreshReceipt() {
     rememberCheckout(checkout.requestId, true);
     showReceipt(result.receipt);
   } catch {
-    showProgress("暫時無法更新進度", "請確認網路後再按「查詢這次進度」。若已取得單號，也可以向客服核對。");
+    showProgress("暫時無法更新進度", "請確認網路後再按「更新進度」。若已取得單號，也可以向客服核對。");
   } finally { setBusy(false); }
 }
 
@@ -483,6 +569,12 @@ async function submitOrder() {
   const payload = buildOrderPayload(new FormData(els.orderForm));
   setBusy(true);
   els.submitOrder.textContent = "正在送出…";
+  enterReceipt();
+  const contact = document.querySelector("#contactShop");
+  contact.href = "https://line.me/R/ti/p/%40159tjtem";
+  contact.textContent = "聯絡稻花香 LINE 客服";
+  document.querySelector("#receiptLines").replaceChildren();
+  document.querySelector("#quoteAmount").hidden = true;
   els.receiptFacts.hidden = true;
   els.copyReceipt.hidden = true;
   els.details.hidden = true;
@@ -499,7 +591,7 @@ async function submitOrder() {
       return;
     }
     if (status === 409) {
-      showProgress("同一次詢貨已有紀錄", "請先按「查詢這次進度」取回原單。變更品項或收件資料請聯絡客服。");
+      showProgress("同一次詢貨已有紀錄", "請先按「更新進度」取回原單。變更品項或收件資料請聯絡客服。");
       return;
     }
     if (![200, 201].includes(status) || !result.order?.id) throw new Error();
@@ -510,10 +602,11 @@ async function submitOrder() {
     clearSubmittedCart();
     if (result.paymentUrl) window.location.assign(result.paymentUrl);
   } catch {
-    showProgress("還無法確認是否送達", "請先按「查詢這次進度」。若查無回條，可用原內容重送，系統會核對同一次詢貨。");
+    showProgress("還無法確認是否送達", "請先按「更新進度」。若查無回條，可用原內容重送，系統會核對同一次詢貨。");
   } finally {
+    document.querySelector("#editInquiry").hidden = Boolean(checkout?.received);
     setBusy(false);
-    els.submitOrder.textContent = "送出詢貨單";
+    els.submitOrder.textContent = "送出詢貨，等待報價";
   }
 }
 
